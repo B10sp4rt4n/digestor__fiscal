@@ -1,0 +1,170 @@
+{
+  "schema_version": "cdc-criteria-cases/1",
+  "cases": [
+    {
+      "id": "missing",
+      "values": [
+        null,
+        null,
+        null
+      ],
+      "state": "unknown",
+      "cancelled": false,
+      "review": false
+    },
+    {
+      "id": "stamp-is-not-vigency",
+      "values": [
+        "stamped",
+        "timbrado",
+        null
+      ],
+      "state": "unknown",
+      "cancelled": false,
+      "review": false
+    },
+    {
+      "id": "active",
+      "values": [
+        null,
+        "Vigente",
+        null
+      ],
+      "state": "active",
+      "cancelled": false,
+      "review": false
+    },
+    {
+      "id": "cancellation-only-in-cima",
+      "values": [
+        null,
+        null,
+        "Cancelado"
+      ],
+      "state": "cancelled",
+      "cancelled": true,
+      "review": false
+    },
+    {
+      "id": "cancellation-only-in-digestor",
+      "values": [
+        "cancelled",
+        null,
+        null
+      ],
+      "state": "cancelled",
+      "cancelled": true,
+      "review": false
+    },
+    {
+      "id": "pending-request",
+      "values": [
+        "requested",
+        "processing",
+        "not_requested"
+      ],
+      "state": "unknown",
+      "cancelled": false,
+      "review": false
+    },
+    {
+      "id": "known-observations-differ",
+      "values": [
+        "cancelled",
+        "vigente",
+        null
+      ],
+      "state": "cancelled",
+      "cancelled": true,
+      "review": true
+    },
+    {
+      "id": "local-and-metadata-differ",
+      "values": [
+        null,
+        "vigente",
+        "cancelado"
+      ],
+      "state": "cancelled",
+      "cancelled": true,
+      "review": true
+    },
+    {
+      "id": "same-cancellation",
+      "values": [
+        "cancelled",
+        "cancelado",
+        "canceled"
+      ],
+      "state": "cancelled",
+      "cancelled": true,
+      "review": false
+    },
+    {
+      "id": "trim-and-case",
+      "values": [
+        "  CANCELADA  ",
+        "  Vigente ",
+        null
+      ],
+      "state": "cancelled",
+      "cancelled": true,
+      "review": true
+    },
+    {
+      "id": "not-located",
+      "values": [
+        null,
+        "not_found",
+        null
+      ],
+      "state": "not_located",
+      "cancelled": false,
+      "review": false
+    },
+    {
+      "id": "unavailable",
+      "values": [
+        null,
+        "query_unavailable",
+        null
+      ],
+      "state": "unavailable",
+      "cancelled": false,
+      "review": false
+    },
+    {
+      "id": "unavailable-does-not-refute-cancellation",
+      "values": [
+        "cancelled",
+        "unavailable",
+        null
+      ],
+      "state": "cancelled",
+      "cancelled": true,
+      "review": false
+    },
+    {
+      "id": "not-located-does-not-refute-active",
+      "values": [
+        "vigente",
+        null,
+        "not_found"
+      ],
+      "state": "active",
+      "cancelled": false,
+      "review": false
+    },
+    {
+      "id": "unknown-new-status",
+      "values": [
+        "new_provider_status",
+        null,
+        null
+      ],
+      "state": "unknown",
+      "cancelled": false,
+      "review": false
+    }
+  ]
+}

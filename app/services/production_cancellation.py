@@ -208,8 +208,11 @@ def acknowledgement(response, folio, emitter):
 
 
 def view(item):
-    if not item: return {'status':'not_requested','reason':'03','acknowledgement_xml':None}
-    return {'status':item['state'],'document_uuid':item['uuid'],'reason':'03',
+    from app.services.cdc_criteria import fiscal_observation
+    if not item: return {'status':'not_requested','reason':'03','acknowledgement_xml':None,
+                         'cdc_fiscal_observation':fiscal_observation(None)}
+    return {'status':item['state'],'cdc_fiscal_observation':fiscal_observation(item['state']),
+        'document_uuid':item['uuid'],'reason':'03',
         'acknowledgement_xml':item['ack'], 'sat_response':json.loads(item['sat_response']) if item['sat_response'] else None,
         'economic_payments_unchanged':True}
 

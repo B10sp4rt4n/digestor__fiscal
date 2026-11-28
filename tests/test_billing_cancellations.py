@@ -49,7 +49,8 @@ def test_ack_is_request_until_matching_sat_confirmation(db, monkeypatch):
     original = seed(db); folio = svc.target(db, original)[1]
     cancel = Mock(return_value=ack(folio, original.emitter_rfc)); monkeypatch.setattr(api.pac, 'cancel_cfdi', cancel)
     payload = cancel_body()
-    assert request(db, payload)['status'] == 'requested'
+    pending = request(db, payload)
+    assert pending['status'] == 'requested' and pending['cdc_fiscal_observation'] == 'unknown'
     assert request(db, payload)['status'] == 'requested' and cancel.call_count == 1
     assert original.stamp_status == 'stamped' and original.stamped_xml_base64
     with pytest.raises(HTTPException): record(db)
@@ -58,7 +59,8 @@ def test_ack_is_request_until_matching_sat_confirmation(db, monkeypatch):
     query.return_value = status(str(uuid4()))
     assert api.reconcile_invoice(original.id, CTX, db)['status'] == 'requested'
     query.return_value = status(folio)
-    assert api.reconcile_invoice(original.id, CTX, db)['status'] == 'cancelled'
+    confirmed = api.reconcile_invoice(original.id, CTX, db)
+    assert confirmed['status'] == 'cancelled' and confirmed['cdc_fiscal_observation'] == 'cancelled'
     assert api.reconcile_invoice(original.id, CTX, db)['status'] == 'cancelled'
     assert query.call_count == 3 and cancel.call_count == 1
     monkeypatch.setattr(api.settings, 'FISCAL_CANCELLATION_ENABLED', False)

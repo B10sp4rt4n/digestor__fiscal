@@ -68,3 +68,7 @@ Los cambios se preparan sobre `main` de Cotiza y Digestor, y `feat/rep-import-sa
 
 La revisión de producción deberá comprobar un administrador y un usuario ordinario, la empresa visible y el recorrido de SynAppsSys. La apariencia común se valida separadamente de la integración funcional y de la sesión única.
 
+
+## Criterios comunes
+
+La homologación semántica y su cobertura se definen en [CDC: criterios comunes v1](cdc-common-criteria.md). El contrato `cdc-criteria/1` agrega lectura fiscal común a la base visual. Empresa, permisos, importes, referencias e historia tienen criterios de aceptación explícitos y una matriz de implementación.

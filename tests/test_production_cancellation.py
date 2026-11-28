@@ -54,8 +54,10 @@ def test_ack_is_not_cancellation_then_confirmed_state_preserves_original(db,monk
     original=db.query(BillingDraft).one().stamped_xml_base64
     result=svc.submit(db,'draft-a',CTX,FOLIO)
     assert result['status']=='requested' and result['sat_response']['Estado']=='Vigente'
+    assert result['cdc_fiscal_observation']=='unknown'
     assert svc.submit(db,'draft-a',CTX,FOLIO)['status']=='requested' and pac.call_count==1
-    assert svc.reconcile(db,'draft-a',CTX)['status']=='cancelled'
+    confirmed=svc.reconcile(db,'draft-a',CTX)
+    assert confirmed['status']=='cancelled' and confirmed['cdc_fiscal_observation']=='cancelled'
     assert svc.read(db,'draft-a',CTX)['status']=='cancelled'
     assert db.query(BillingDraft).one().stamped_xml_base64==original
     assert db.query(BillingDraft).one().stamp_status=='stamped'

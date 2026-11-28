@@ -12,6 +12,7 @@ from app.services.fiscal_acts import canonical, digest
 from app.services.timbracfdi_client import extract_stamp_uuid
 from app.services import fiscal_revisions as revisions
 from app.models.fiscal_revision import FiscalRevision
+from app.services.cdc_criteria import fiscal_observation
 
 NS = {'c': 'http://www.sat.gob.mx/cfd/4'}
 BLOCKING = {'processing', 'requested', 'unknown', 'cancelled'}
@@ -65,9 +66,11 @@ def find(db, draft, payment_id=None, lock=False, document_uuid=None):
 
 
 def view(row):
-    if not row: return {'status': 'not_requested', 'acknowledgement_xml': None}
+    if not row: return {'status': 'not_requested', 'acknowledgement_xml': None,
+                        'cdc_fiscal_observation': fiscal_observation(None)}
     body = json.loads(row.intent)
-    return {'status': row.status, 'document_uuid': row.document_uuid, 'reason': body['reason'],
+    return {'status': row.status, 'cdc_fiscal_observation': fiscal_observation(row.status),
+            'document_uuid': row.document_uuid, 'reason': body['reason'],
             'idempotency_key': row.idempotency_key,
             'replacement_uuid': body['replacement_uuid'], 'acknowledgement_xml': row.acknowledgement_xml,
             'checked_at': row.checked_at.isoformat()+'Z' if row.checked_at else None,

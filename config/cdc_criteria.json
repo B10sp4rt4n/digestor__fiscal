@@ -1,0 +1,192 @@
+{
+  "schema_version": "cdc-criteria/1",
+  "scope": "Shared meanings and read-only fiscal observations; not an authorization engine",
+  "domains": {
+    "cotiza": {
+      "name": "Cotiza",
+      "angle": "Comercial",
+      "owns": [
+        "opportunity",
+        "quote",
+        "proposal",
+        "proposal_revision",
+        "commercial_outcome"
+      ]
+    },
+    "digestor": {
+      "name": "Digestor Fiscal",
+      "angle": "Fiscal",
+      "owns": [
+        "fiscal_document",
+        "stamp_response",
+        "cancellation_act",
+        "replacement_relation",
+        "payment_receipt"
+      ]
+    },
+    "cima": {
+      "name": "CIMA",
+      "angle": "Inteligencia",
+      "owns": [
+        "analytical_model",
+        "reconciliation",
+        "indicator",
+        "data_quality_issue"
+      ]
+    },
+    "cdc": {
+      "name": "CDC",
+      "angle": "Transversal",
+      "owns": [
+        "cross_application_reference",
+        "source_freshness",
+        "evidence_navigation"
+      ]
+    }
+  },
+  "identity": {
+    "account": "person",
+    "membership": "person_company",
+    "subscription": "enabled_modules",
+    "permission": "allowed_action",
+    "company_mapping": "explicit_verified_revocable",
+    "required_access_checks": [
+      "verified_identity",
+      "active_session",
+      "active_local_user",
+      "active_membership",
+      "active_company",
+      "enabled_module",
+      "cdc_permission_if_delegated",
+      "local_permission",
+      "resource_company"
+    ],
+    "effective_permissions": "intersection",
+    "company_admin_scope": "own_company",
+    "superadmin_context": "explicit_audited_company_selection",
+    "missing_entitlement": "deny",
+    "automatic_links_by_name_email_or_rfc": false
+  },
+  "references": {
+    "exact_chain": [
+      "company_mapping",
+      "opportunity_id",
+      "proposal_id",
+      "proposal_revision_id",
+      "digestor_draft_id",
+      "invoice_uuid"
+    ],
+    "missing_link": "unlinked",
+    "match_by_name_or_amount": "suggestion_only",
+    "cardinality": "An operation may have several proposals, documents, payments and replacements; the pilot snapshot remains narrower",
+    "idempotency_scope": [
+      "company",
+      "source",
+      "source_record_id",
+      "source_revision_or_hash"
+    ],
+    "same_id_different_content": "review_without_overwrite"
+  },
+  "amounts": {
+    "separate": [
+      "net_before_tax",
+      "taxes",
+      "total_with_tax",
+      "commercial_amount",
+      "documented_payment",
+      "bank_confirmed_payment",
+      "receivable_balance"
+    ],
+    "currency": "explicit_original_currency",
+    "mixed_currency_sum": false,
+    "conversion_requires": [
+      "exchange_rate",
+      "rate_source",
+      "rate_date",
+      "conversion_direction"
+    ],
+    "pilot_total_comparison_tolerance": "0.01",
+    "comparison_requires": [
+      "same_company",
+      "exact_document",
+      "same_currency",
+      "same_amount_basis"
+    ],
+    "missing_amount": "not_evaluable",
+    "cancelled_documents": "history_separate_from_operational_amounts",
+    "revenue_recognition": "separate_explicit_policy"
+  },
+  "fiscal_observations": {
+    "active": {
+      "label": "Vigencia observada",
+      "aliases": [
+        "vigente",
+        "active"
+      ]
+    },
+    "cancelled": {
+      "label": "Cancelación observada",
+      "aliases": [
+        "cancelado",
+        "cancelada",
+        "cancelled",
+        "canceled"
+      ]
+    },
+    "not_located": {
+      "label": "No localizado en la consulta",
+      "aliases": [
+        "no localizado",
+        "no encontrado",
+        "not_found"
+      ]
+    },
+    "unavailable": {
+      "label": "Consulta no disponible",
+      "aliases": [
+        "consulta no disponible",
+        "unavailable",
+        "query_unavailable"
+      ]
+    },
+    "unknown": {
+      "label": "Sin estado fiscal concluyente",
+      "aliases": []
+    }
+  },
+  "observation_rules": {
+    "normalization": "trim_lowercase",
+    "cancelled_if": "any_scoped_source_observes_cancelled",
+    "review_if": "active_and_cancelled_observations_coexist",
+    "unknown_is_not_active": true,
+    "stamp_is_not_current_fiscal_status": true,
+    "cancellation_request_is_not_cancellation": true,
+    "conflict_resolution": "preserve_sources_and_review_dates",
+    "source_statuses_are_preserved": true
+  },
+  "payment": {
+    "method_is_not_bank_evidence": true,
+    "rep_is_documentary_evidence": true,
+    "missing_rep_is_not_proven_debt": true,
+    "balance_requires": "sufficient_scoped_payment_and_balance_evidence",
+    "commercial_won_is_not_invoice_or_payment": true
+  },
+  "provenance": {
+    "required": [
+      "source",
+      "source_record_id",
+      "company",
+      "source_event_at",
+      "captured_at",
+      "read_at"
+    ],
+    "date_semantics": "distinct",
+    "fresh_read_does_not_refresh_snapshot": true,
+    "delivery_requires": [
+      "delivery_id",
+      "receiver_acknowledgement"
+    ],
+    "missing_data": "explicit_not_evaluable",
+    "corrections": "append_history_preserve_original"
+  }
+}

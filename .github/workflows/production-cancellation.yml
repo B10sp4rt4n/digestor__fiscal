@@ -3,7 +3,7 @@ on:
   push:
     branches: [feat/production-cancellation-pilot]
   pull_request:
-    paths: [app/services/production_cancellation.py, app/api/routers/production_cancellation_v1.py, tests/test_production_cancellation.py, .github/workflows/production-cancellation.yml]
+    paths: [app/services/production_cancellation.py, app/services/billing_cancellations.py, app/services/cdc_criteria.py, config/cdc_criteria.json, app/api/routers/production_cancellation_v1.py, tests/test_production_cancellation.py, tests/test_billing_cancellations.py, tests/test_cdc_criteria.py, tests/fixtures/cdc_criteria_cases.json, .github/workflows/production-cancellation.yml]
 permissions:
   contents: read
 jobs:
@@ -23,10 +23,13 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DATABASE_URL: 'sqlite:///:memory:'
+      DB_SSL_REQUIRE: 'false'
+      AUTH_CONNECTOR: jwt
+      BILLING_TEST_DATABASE_URL: postgresql+psycopg://fiscal_ci:synthetic-ci-only@127.0.0.1:55433/digestor_fiscal_test
       LIVE_CANCEL_TEST_DATABASE_URL: postgresql+psycopg://fiscal_ci:synthetic-ci-only@127.0.0.1:55433/digestor_fiscal_test
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - run: python -m pip install -r requirements.txt
-      - run: python -m pytest -q tests/test_production_cancellation.py
+      - run: python -m pytest -q tests/test_production_cancellation.py tests/test_billing_cancellations.py tests/test_cdc_criteria.py

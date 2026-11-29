@@ -1,0 +1,22 @@
+name: CIMA delivery authorization
+on:
+  pull_request:
+    paths: ['app/core/auth.py', 'app/core/config.py', 'app/main.py', 'app/services/cima_delivery.py', 'app/api/routers/cima_delivery_v1.py', 'migrations/cima_delivery_events.sql', 'tests/test_cima_delivery_auth.py', '.github/workflows/cima-delivery.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: 'sqlite:///:memory:'
+      DB_SSL_REQUIRE: 'false'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest fastapi pydantic-settings sqlalchemy 'python-jose[cryptography]' lxml requests bcrypt
+      - run: python -m pytest -q tests/test_cima_delivery_auth.py

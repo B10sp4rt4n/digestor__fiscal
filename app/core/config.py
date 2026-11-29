@@ -116,6 +116,12 @@ class Settings(BaseSettings):
     # Versión
     SERVICE_VERSION: str = "0.1.0"
     DOCUMENT_QUEUE_WORKERS: int = 1
+    CIMA_DELIVERY_ENABLED: bool = False
+    CIMA_DELIVERY_USERNAME: str = ''
+    CIMA_DELIVERY_COMPANY_ID: str = ''
+    CIMA_DELIVERY_EMITTER_RFC: str = ''
+    CIMA_DELIVERY_TARGET_COMPANY_ID: str = ''
+    CIMA_DELIVERY_DRAFT_IDS: str = '[]'
     SYNC_OUTBOUND_AUTOPOLL: bool = True
     SYNC_OUTBOUND_POLL_SECONDS: int = 5
     SYNC_OUTBOUND_WEBHOOK_URL: Optional[str] = None

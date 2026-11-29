@@ -60,7 +60,10 @@ def get_security_context(
 
     if connector == "jwt":
         if credentials and credentials.scheme.lower() == "bearer":
-            return _context_from_jwt(credentials.credentials)
+            ctx = _context_from_jwt(credentials.credentials)
+            if settings.CIMA_DELIVERY_USERNAME and ctx.user_id == settings.CIMA_DELIVERY_USERNAME and not request.url.path.startswith('/v1/cima/deliveries/'):
+                raise HTTPException(status_code=403,detail='CIMA delivery principal is restricted to its integration endpoints')
+            return ctx
 
         if settings.AUTH_ALLOW_ANONYMOUS:
             return SecurityContext(

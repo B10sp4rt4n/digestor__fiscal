@@ -32,7 +32,7 @@ from app.api.routers import audit_v1, backups, billing_v1, commercial_v1, csf, d
 from app.api.routers import auth_router, payments_v1, cancellations_v1, fiscal_revisions_v1
 from app.api.routers import invoice_numbering_v1
 from app.api.routers import receptor_validate, sat_catalogs_v1
-from app.api.routers import sat_tracking_v1, production_cancellation_v1
+from app.api.routers import sat_tracking_v1, production_cancellation_v1, cima_delivery_v1
 from app.services import telemetry
 from app.services.document_queue import document_queue
 from app.services.outbound_delivery_service import outbound_delivery_worker
@@ -103,6 +103,10 @@ async def lifespan(app: FastAPI):
     if settings.LIVE_CANCEL_ENABLED:
         from app.services.production_cancellation import assert_schema
         assert_schema(engine)
+    if settings.CIMA_DELIVERY_ENABLED:
+        from sqlalchemy import inspect
+        if not inspect(engine).has_table('cima_delivery_events'):
+            raise RuntimeError('Apply the reviewed CIMA delivery migration before activation')
     if settings.SAT_TRACKING_AUTOPOLL and engine.dialect.name != 'sqlite':
         from sqlalchemy import inspect
         if not inspect(engine).has_table('sat_tracking_jobs'):
@@ -156,6 +160,7 @@ app.include_router(invoice_numbering_v1.router)
 app.include_router(payments_v1.router)
 app.include_router(cancellations_v1.router)
 app.include_router(sat_tracking_v1.router)
+app.include_router(cima_delivery_v1.router)
 app.include_router(fiscal_revisions_v1.router)
 app.include_router(csf.router)
 app.include_router(documents_v1.router)

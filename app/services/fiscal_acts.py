@@ -105,4 +105,8 @@ def append(db, draft, ctx, action, before, evidence=None):
                     recorded_at=now.replace(tzinfo=None))
     db.add(row)
     db.flush()
+    if action in {'stamp_confirmed', 'stamp_recovered'}:
+        from app.services.cima_policy import capture
+        capture(db, draft.company_id, draft.id, draft.stamped_xml_base64,
+                'invoice:' + draft.id)
     return row

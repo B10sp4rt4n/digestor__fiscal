@@ -116,6 +116,8 @@ def append_act(db, row, ctx, action, before, evidence=None):
     db.add(CancellationAct(id=event_id, company_id=row.company_id, cancellation_id=row.id,
         sequence=len(acts)+1, payload=payload, content_hash=digest(payload)))
     db.flush()
+    from app.services.cima_policy import capture_cancellation
+    capture_cancellation(db, row)
 
 
 def reserve(db, draft, body, ctx, payment_id=None, source=None):

@@ -71,6 +71,9 @@ def cancellation_observation(db,company,identity):
 
 def poll(db,ctx):
     authorize(db,ctx)
+    if settings.CIMA_DELIVERY_POLICY_ENABLED:
+        from app.services.cima_policy import poll as policy_poll
+        return policy_poll(db, ctx)
     try:
         allowed=json.loads(settings.CIMA_DELIVERY_DRAFT_IDS)
     except (ValueError,TypeError):
@@ -126,10 +129,19 @@ def poll(db,ctx):
 
 def acknowledge(db,ctx,receipt):
     authorize(db,ctx)
-    row=db.execute(text('''SELECT payload_sha256,acknowledgement_json,document_uuid FROM cima_delivery_events
+    row=db.execute(text('''SELECT payload_sha256,acknowledgement_json,document_uuid,payload_json FROM cima_delivery_events
         WHERE company_id=:company AND event_id=:event FOR UPDATE'''),
         {'company':ctx.tenant_id,'event':receipt['event_id']}).first()
     if not row:raise HTTPException(404,'CIMA delivery not found')
+    payload=json.loads(row[3])
+    if payload.get('schema')=='cdc-cfdi/2':
+        if not settings.CIMA_DELIVERY_POLICY_ENABLED:
+            raise HTTPException(403,'CIMA policy delivery disabled')
+        from app.services.cima_policy import policy
+        active=policy(db,ctx.tenant_id,payload['policy_version'])
+        if (payload['target_company_id']!=active['target_company_id'] or
+                payload['commercial_origin']['cotiza_tenant_id']!=active['cotiza_tenant_id']):
+            raise HTTPException(403,'CIMA policy mapping changed')
     if row[0]!=receipt['payload_sha256'] or receipt['company_id']!=settings.CIMA_DELIVERY_TARGET_COMPANY_ID or str(row[2])!=receipt['document_uuid']:
         raise HTTPException(409,'CIMA acknowledgement identity conflict')
     serialized=canonical(receipt)

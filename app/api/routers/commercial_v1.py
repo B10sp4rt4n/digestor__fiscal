@@ -813,6 +813,8 @@ def create_billing_draft(
     db.flush()
     _replace_items(db, draft, cid, body.items)
     _recalculate_draft(draft)
+    from app.services.cima_policy import register_origin
+    register_origin(db, draft, ctx, body.commercial_origin)
     fiscal_acts.append(db, draft, ctx, "draft_created",
                       {"status": None, "stamp_status": "absent", "has_xml": False, "has_stamp_time": False},
                       {"draft_data_sha256": fiscal_acts.draft_digest(draft)})

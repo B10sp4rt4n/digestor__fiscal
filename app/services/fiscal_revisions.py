@@ -141,6 +141,11 @@ def append(db, row, ctx, action, before, result=None):
         'provider_response_sha256': digest(canonical(result)) if result is not None else None})
     db.add(FiscalRevisionAct(id=eid, revision_id=row.id, company_id=row.company_id, sequence=len(acts)+1,
         payload=value, content_hash=digest(value))); db.flush()
+    if row.status == 'stamped':
+        from app.services.cima_policy import capture
+        capture(db, row.company_id, row.draft_id,
+                base64.b64encode(row.result_xml.encode()).decode(),
+                'revision:' + row.id, revision_id=row.id)
 
 
 def create(db, draft, body, ctx, payment_id=None):

@@ -105,7 +105,15 @@ class DraftItemResponse(BaseModel):
     line_total: float
 
 
+class CommercialOrigin(BaseModel):
+    model_config = {'extra': 'forbid'}
+    cotiza_tenant_id: str = Field(min_length=1, max_length=128)
+    proposal_id: str = Field(min_length=1, max_length=128)
+    revision_fingerprint: str = Field(pattern='^[a-f0-9]{64}$')
+
+
 class BillingDraftCreateRequest(BaseModel):
+    commercial_origin: CommercialOrigin | None = None
     company_id: str | None = Field(default=None, description="Tenant opcional; normalmente se toma del JWT.")
     customer_name: str | None = Field(default=None, description="Razón social o nombre del receptor.")
     customer_rfc: str | None = None

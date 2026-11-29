@@ -171,6 +171,11 @@ def append_act(db, payment, receipt, ctx, action, before, evidence=None):
         payload=encoded, content_hash=digest(encoded), previous_hash=previous, recorded_at=now.replace(tzinfo=None)))
     db.flush()
 
+    if action in {'confirmed', 'recovered'}:
+        from app.services.cima_policy import capture
+        capture(db, payment.company_id, payment.draft_id, receipt.xml_base64,
+                'rep:' + payment.id)
+
 
 def register(db, draft, body, ctx):
     snap = invoice_snapshot(draft)

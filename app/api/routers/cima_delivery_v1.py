@@ -27,7 +27,15 @@ class Receipt(BaseModel):
         return value
 
 @router.post('/poll')
-def poll(ctx:SecurityContext=Depends(role_guard('viewer')),db:Session=Depends(get_db)):
+def poll(body:dict | None=None,ctx:SecurityContext=Depends(role_guard('viewer')),db:Session=Depends(get_db)):
+    if cima_delivery.settings.CIMA_DELIVERY_POLICY_ENABLED:
+        cima_delivery.authorize(db,ctx)
+        from app.services.cima_policy import poll as policy_poll
+        cursor=(body or {}).get('cursor',0)
+        if type(cursor) is not int or cursor<0 or cursor>9223372036854775807:
+            from fastapi import HTTPException
+            raise HTTPException(422,'invalid_delivery_cursor')
+        return policy_poll(db,ctx,after=cursor)
     return cima_delivery.poll(db,ctx)
 
 @router.post('/ack')

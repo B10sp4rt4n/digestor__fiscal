@@ -132,20 +132,23 @@ def append(db, row, ctx, action, before, result=None):
     if after not in transitions.get(before, set()): fail('Transición de corrección no permitida')
     acts, previous = verify(db, row, expected_state=before)
     eid = str(uuid.uuid4())
-    value = canonical({'event_id': eid, 'revision_id': row.id, 'tenant_id': row.company_id,
+    data = {'event_id': eid, 'revision_id': row.id, 'tenant_id': row.company_id,
         'draft_id':row.draft_id, 'payment_id':row.payment_id,
         'sequence': len(acts)+1, 'previous_hash': previous, 'actor_id': ctx.user_id, 'action': action,
         'before': before, 'after': after, 'recorded_at': datetime.now(timezone.utc).isoformat(),
         'request_sha256': digest(row.request_xml), 'source_sha256': digest(row.source_xml),
         'declaration_sha256': digest(row.declaration), 'result_sha256': digest(row.result_xml) if row.result_xml else None,
-        'provider_response_sha256': digest(canonical(result)) if result is not None else None})
+        'provider_response_sha256': digest(canonical(result)) if result is not None else None}
+    from app.services.cima_recovery import document_intent,audited_environment
+    if action=='reserved' and settings.CIMA_DELIVERY_POLICY_ENABLED:
+        data['delivery_environment']=settings.timbracfdi_environment
+    if row.status=='stamped':
+        intent=document_intent(row.company_id,row.draft_id,base64.b64encode(row.result_xml.encode()).decode(),
+            'revision:'+row.id,revision_id=row.id,environment=audited_environment(acts,'reserved'))
+        if intent is not None:data['delivery_intent']=intent
+    value=canonical(data)
     db.add(FiscalRevisionAct(id=eid, revision_id=row.id, company_id=row.company_id, sequence=len(acts)+1,
         payload=value, content_hash=digest(value))); db.flush()
-    if row.status == 'stamped':
-        from app.services.cima_policy import capture
-        capture(db, row.company_id, row.draft_id,
-                base64.b64encode(row.result_xml.encode()).decode(),
-                'revision:' + row.id, revision_id=row.id)
 
 
 def create(db, draft, body, ctx, payment_id=None):

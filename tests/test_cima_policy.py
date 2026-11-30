@@ -39,7 +39,7 @@ def db(monkeypatch):
     User.__table__.create(engine)
     with engine.begin() as c:
         # SQLite proves business/outbox behavior, not PostgreSQL locks or SQL compatibility.
-        for name in ('cima_delivery_policy.sql', 'cima_delivery_bindings.sql', 'cima_delivery_events.sql'):
+        for name in ('cima_delivery_policy.sql', 'cima_delivery_bindings.sql', 'cima_delivery_events.sql','cima_delivery_recovery.sql'):
             sql = (ROOT/'migrations'/name).read_text()
             sql = '\n'.join(line for line in sql.splitlines() if not line.lstrip().startswith('--'))
             sql = sql.replace('sequence BIGSERIAL UNIQUE NOT NULL,', 'sequence INTEGER PRIMARY KEY AUTOINCREMENT,')

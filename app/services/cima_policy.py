@@ -1,4 +1,4 @@
-"""Future-only company policy. All writes share the caller's fiscal transaction.
+"""Future-only company policy and post-commit delivery materialization.
 
 No PAC/SAT/network calls. The existing v1 pilot remains independently usable.
 """
@@ -64,29 +64,29 @@ def exception(db, company, reference, code):
         {'company': company, 'reference': reference, 'code': code})
 
 
-def capture(db, company, draft_id, encoded, reference, *, revision_id=None):
-    """Called only after an audited confirmed/recovered stamp, before commit."""
+def capture(db, company, draft_id, encoded, reference, *, revision_id=None, captured_environment=None):
+    """Materialize an already committed fiscal intent into the delivery journal."""
     if not enabled():
-        return
+        return 'delivery_disabled'
     origin = db.execute(text('''SELECT * FROM cima_delivery_origins
         WHERE company_id=:company AND draft_id=:draft'''), {'company': company, 'draft': draft_id}).mappings().first()
     if not origin:
         exception(db, company, reference, 'commercial_origin_missing')
-        return
+        return 'commercial_origin_missing'
     binding = db.execute(text('''SELECT event_id,event_sha256,event_payload FROM cima_delivery_bindings
         WHERE company_id=:company AND draft_id=:draft ORDER BY confirmed_at,event_id LIMIT 1'''),
         {'company':company,'draft':draft_id}).mappings().first()
     if not binding:
         exception(db, company, reference, 'commercial_binding_unconfirmed')
-        return
+        return 'commercial_binding_unconfirmed'
     try:
         p = policy(db, company, origin['policy_version'])
     except HTTPException:
         exception(db, company, reference, 'policy_unavailable')
-        return
-    if settings.timbracfdi_environment != 'production':
+        return 'policy_unavailable'
+    if (captured_environment if captured_environment is not None else settings.timbracfdi_environment) != 'production':
         exception(db, company, reference, 'nonproduction_document')
-        return
+        return 'nonproduction_document'
     from app.services.cima_delivery import xml_identity
     identity = xml_identity(encoded)
     if identity['rfc'] != p['emitter_rfc']:
@@ -112,6 +112,7 @@ def capture(db, company, draft_id, encoded, reference, *, revision_id=None):
         replaces_uuids=replacements, source_reference=reference,
         receiver_rfc=receiver.get('Rfc').upper())
     persist(db, company, reference, payload)
+    return 'captured'
 
 
 def persist(db, company, reference, payload):
@@ -138,7 +139,7 @@ def persist(db, company, reference, payload):
 
 def capture_cancellation(db, row):
     if not enabled() or row.status != 'cancelled':
-        return
+        return 'cancellation_not_confirmed'
     reference = 'cancellation:' + row.id
     prior = db.execute(text('''SELECT payload_json FROM cima_delivery_journal
         WHERE company_id=:company AND document_uuid=:uuid AND xml_sha256=:hash
@@ -146,7 +147,7 @@ def capture_cancellation(db, row):
         {'company': row.company_id, 'uuid': row.document_uuid.lower(), 'hash': row.document_hash}).scalar()
     if not prior:
         exception(db, row.company_id, reference, 'original_document_not_captured')
-        return
+        return 'original_document_not_captured'
     if not row.checked_at:
         raise HTTPException(409, 'cima_cancellation_time_missing')
     reference += ':' + timestamp(row.checked_at).isoformat()
@@ -154,6 +155,7 @@ def capture_cancellation(db, row):
     payload.update(cancellation_confirmed=True,
         cancellation_checked_at=timestamp(row.checked_at).isoformat(), source_reference=reference)
     persist(db, row.company_id, reference, payload)
+    return 'captured'
 
 
 def poll(db, ctx, limit=5, after=0):
@@ -162,12 +164,14 @@ def poll(db, ctx, limit=5, after=0):
     if (p['target_company_id'] != settings.CIMA_DELIVERY_TARGET_COMPANY_ID
             or p['emitter_rfc'] != settings.CIMA_DELIVERY_EMITTER_RFC):
         raise HTTPException(403, 'cima_policy_transport_mismatch')
+    from app.services.cima_recovery import drain
+    recovery=drain(db,ctx.tenant_id)
     if settings.CIMA_DELIVERY_POLICY_SHADOW:
         count = db.execute(text('SELECT count(*) FROM cima_delivery_journal WHERE company_id=:company'),
                            {'company':ctx.tenant_id}).scalar()
         db.commit()
         return {'schema':'cdc-deliveries/1','events':[], 'next_cursor':0,
-                'mode':'shadow','captured_documents':count}
+                'mode':'shadow','captured_documents':count,'recovery':recovery}
     rows = db.execute(text('''SELECT j.sequence,j.event_id,j.payload_sha256,j.payload_json
         FROM cima_delivery_journal j LEFT JOIN cima_delivery_events e
         ON e.company_id=j.company_id AND e.event_id=j.event_id
@@ -193,4 +197,4 @@ def poll(db, ctx, limit=5, after=0):
         events.append({'event_id': str(row['event_id']), 'payload_sha256': row['payload_sha256'], 'payload': payload})
     db.commit()
     return {'schema': 'cdc-deliveries/1', 'events': events,
-            'next_cursor': rows[-1]['sequence'] if rows else 0}
+            'next_cursor': rows[-1]['sequence'] if rows else 0,'recovery':recovery}

@@ -17,7 +17,7 @@ from test_cima_policy import ROOT,binding_body
 def prepared(billing_db,monkeypatch):
     db=billing_db
     User.__table__.create(db.bind)
-    for filename in ('cima_delivery_policy.sql','cima_delivery_bindings.sql'):
+    for filename in ('cima_delivery_policy.sql','cima_delivery_bindings.sql','cima_delivery_recovery.sql'):
         raw=(ROOT/'migrations'/filename).read_text()
         raw='\n'.join(line for line in raw.splitlines() if not line.lstrip().startswith('--'))
         raw=raw.replace('sequence BIGSERIAL UNIQUE NOT NULL,','sequence INTEGER PRIMARY KEY AUTOINCREMENT,')

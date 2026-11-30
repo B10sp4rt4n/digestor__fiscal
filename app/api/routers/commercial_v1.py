@@ -846,6 +846,17 @@ def confirm_commercial_origin(
     return receipt
 
 
+@router.post('/v1/billing/delivery-recovery/{audit_kind}/{audit_id}/retry')
+def retry_document_delivery(audit_kind: str, audit_id: str,
+    ctx: SecurityContext = Depends(role_guard('operator','admin','superadmin')),
+    db: Session = Depends(get_db),
+):
+    from app.services.cima_recovery import retry_review
+    result=retry_review(db,ctx,audit_kind,audit_id)
+    db.commit()
+    return result
+
+
 @router.get(
     "/v1/billing/drafts",
     response_model=list[BillingDraftResponse],

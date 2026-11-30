@@ -166,15 +166,18 @@ def append_act(db, payment, receipt, ctx, action, before, evidence=None):
         'policy_or_rule_refs':[RULE], 'previous_hash':previous, 'previous_event_id':previous_id,
         'relations':[{'predicate':'follows','target_id':previous_id}] if previous_id else [],
         'memory':{'status':'local_only','custody_status':'not_requested'}, 'bank_verification':'not_performed'}
+    from app.services.cima_recovery import document_intent,audited_environment
+    from app.core.config import settings
+    if action=='prepared' and settings.CIMA_DELIVERY_POLICY_ENABLED:
+        payload['delivery_environment']=settings.timbracfdi_environment
+    if action in {'confirmed', 'recovered'}:
+        intent=document_intent(payment.company_id,payment.draft_id,receipt.xml_base64,'rep:'+payment.id,
+            environment=audited_environment(rows,'payment.prepared'))
+        if intent is not None:payload['delivery_intent']=intent
     encoded = canonical(payload)
     db.add(PaymentAct(id=event_id, company_id=payment.company_id, payment_id=payment.id, sequence=len(rows)+1,
         payload=encoded, content_hash=digest(encoded), previous_hash=previous, recorded_at=now.replace(tzinfo=None)))
     db.flush()
-
-    if action in {'confirmed', 'recovered'}:
-        from app.services.cima_policy import capture
-        capture(db, payment.company_id, payment.draft_id, receipt.xml_base64,
-                'rep:' + payment.id)
 
 
 def register(db, draft, body, ctx):

@@ -99,14 +99,18 @@ def append(db, draft, ctx, action, before, evidence=None):
         "history_basis": "observed_from_first_recorded_action",
         "memory": {"status": "local_only", "external_recordia_ref": None, "custody_status": "not_requested"},
     }
+    from app.services.cima_recovery import document_intent,audited_environment
+    from app.core.config import settings
+    if action=='request_prepared' and settings.CIMA_DELIVERY_POLICY_ENABLED:
+        payload['delivery_environment']=settings.timbracfdi_environment
+    if action in {'stamp_confirmed', 'stamp_recovered'}:
+        intent=document_intent(draft.company_id,draft.id,draft.stamped_xml_base64,'invoice:'+draft.id,
+            environment=audited_environment(rows,'fiscal.request_prepared'))
+        if intent is not None:payload['delivery_intent']=intent
     encoded = canonical(payload)
     row = FiscalAct(id=event_id, company_id=draft.company_id, draft_id=draft.id, sequence=len(rows) + 1,
                     payload=encoded, content_hash=digest(encoded), previous_hash=previous_hash,
                     recorded_at=now.replace(tzinfo=None))
     db.add(row)
     db.flush()
-    if action in {'stamp_confirmed', 'stamp_recovered'}:
-        from app.services.cima_policy import capture
-        capture(db, draft.company_id, draft.id, draft.stamped_xml_base64,
-                'invoice:' + draft.id)
     return row

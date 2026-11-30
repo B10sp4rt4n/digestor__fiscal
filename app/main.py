@@ -110,7 +110,8 @@ async def lifespan(app: FastAPI):
     if settings.CIMA_DELIVERY_POLICY_ENABLED:
         from sqlalchemy import inspect
         if any(not inspect(engine).has_table(name) for name in (
-                'cima_delivery_policies','cima_delivery_origins','cima_delivery_journal','cima_delivery_exceptions')):
+                'cima_delivery_policies','cima_delivery_origins','cima_delivery_journal','cima_delivery_exceptions',
+                'cima_delivery_creation_keys','cima_delivery_bindings')):
             raise RuntimeError('Apply the reviewed CIMA policy migration before activation')
     if settings.SAT_TRACKING_AUTOPOLL and engine.dialect.name != 'sqlite':
         from sqlalchemy import inspect

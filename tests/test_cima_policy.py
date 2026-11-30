@@ -14,6 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.schemas.commercial import CommercialOrigin
+from app.schemas.commercial import ConfirmCommercialBinding
+from app.models.user import User
+from app.services import cima_binding
 from app.services import cima_policy as service
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,9 +36,10 @@ def encoded(raw):
 @pytest.fixture
 def db(monkeypatch):
     engine = create_engine('sqlite:///:memory:')
+    User.__table__.create(engine)
     with engine.begin() as c:
         # SQLite proves business/outbox behavior, not PostgreSQL locks or SQL compatibility.
-        for name in ('cima_delivery_policy.sql', 'cima_delivery_events.sql'):
+        for name in ('cima_delivery_policy.sql', 'cima_delivery_bindings.sql', 'cima_delivery_events.sql'):
             sql = (ROOT/'migrations'/name).read_text()
             sql = '\n'.join(line for line in sql.splitlines() if not line.lstrip().startswith('--'))
             sql = sql.replace('sequence BIGSERIAL UNIQUE NOT NULL,', 'sequence INTEGER PRIMARY KEY AUTOINCREMENT,')
@@ -49,19 +53,33 @@ def db(monkeypatch):
             ('source','v1','cotiza','00000000-0000-0000-0000-000000000001','AAA010101AAA',
              'issuer',true,'2020-01-01','2099-01-01')'''))
     monkeypatch.setattr(settings, 'CIMA_DELIVERY_POLICY_ENABLED', True)
+    monkeypatch.setattr(settings, 'AUTH_CONNECTOR', 'jwt')
+    monkeypatch.setattr(settings, 'AUTH_ALLOW_ANONYMOUS', False)
     monkeypatch.setattr(settings, 'CIMA_DELIVERY_POLICY_SHADOW', False)
     monkeypatch.setattr(settings, 'TIMBRACFDI_ENV', 'production')
     monkeypatch.setattr(settings, 'CIMA_DELIVERY_TARGET_COMPANY_ID', '00000000-0000-0000-0000-000000000001')
     monkeypatch.setattr(settings, 'CIMA_DELIVERY_EMITTER_RFC', 'AAA010101AAA')
     with Session(engine) as session:
+        session.add(User(username='issuer',tenant_id='source',role='operator',is_active=True,hashed_password='synthetic'))
+        session.commit()
         yield session
     engine.dispose()
 
 
-def origin(db, draft='future', tenant='cotiza', user='issuer'):
+def binding_body(draft='future', **changes):
+    event={'version':1,'type':'invoice_preparation_saved','tenantId':'cotiza','proposalId':'proposal-new',
+        'draftId':draft,'input':{'itemsFingerprint':'a'*64},'emitter':{'rfc':'AAA010101AAA'},'actorUserId':'seller'}
+    event.update(changes)
+    raw=service.canonical(event);digest=hashlib.sha256(raw.encode()).hexdigest()
+    return ConfirmCommercialBinding(event_id='ipr_'+digest,event_sha256=digest,event_payload=raw)
+
+
+def origin(db, draft='future', tenant='cotiza', user='issuer', confirmed=True):
     service.register_origin(db, SimpleNamespace(company_id='source',id=draft,emitter_rfc='AAA010101AAA'),
         SimpleNamespace(tenant_id='source',user_id=user),
         CommercialOrigin(cotiza_tenant_id=tenant,proposal_id='proposal-new',revision_fingerprint='a'*64))
+    if confirmed:
+        cima_binding.confirm(db,SimpleNamespace(tenant_id='source',user_id='issuer',role='operator'),draft,binding_body(draft))
 
 
 def capture(db, draft='future', uuid=None, reference=None, kind='I', replaces=None):

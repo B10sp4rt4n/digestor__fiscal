@@ -19,6 +19,7 @@ from app.models.commercial import BillingDraft, BillingDraftItem, ProductCatalog
 from app.models.evento import EventoFacturacion
 from app.schemas.commercial import (
     BillingDraftCreateRequest,
+    ConfirmCommercialBinding,
     BillingDraftResponse,
     BillingDraftStampRequest,
     BillingDraftStampResponse,
@@ -782,6 +783,14 @@ def create_billing_draft(
     db: Session = Depends(get_db),
 ):
     cid = enforce_tenant_scope(ctx, body.company_id)
+    from app.services.cima_binding import reserve_creation, register_creation, verify_reused_creation
+    request_hash, prior_draft = reserve_creation(db, ctx, cid, body)
+    if prior_draft:
+        draft = _get_draft_or_404(db, cid, prior_draft)
+        verify_reused_creation(db, cid, draft, request_hash)
+        result = _serialize_draft(draft)
+        db.commit()
+        return result
     draft_id = str(uuid.uuid4())
     if settings.FISCAL_NUMBERING_ENABLED:
         invoice_numbering.lock_company(db, cid)
@@ -815,12 +824,26 @@ def create_billing_draft(
     _recalculate_draft(draft)
     from app.services.cima_policy import register_origin
     register_origin(db, draft, ctx, body.commercial_origin)
+    register_creation(db, cid, draft, request_hash)
     fiscal_acts.append(db, draft, ctx, "draft_created",
                       {"status": None, "stamp_status": "absent", "has_xml": False, "has_stamp_time": False},
                       {"draft_data_sha256": fiscal_acts.draft_digest(draft)})
     db.commit()
     draft = _get_draft_or_404(db, cid, draft.id)
     return _serialize_draft(draft)
+
+
+@router.post('/v1/billing/drafts/{draft_id}/commercial-origin/confirm')
+def confirm_commercial_origin(
+    draft_id: str,
+    body: ConfirmCommercialBinding,
+    ctx: SecurityContext = Depends(role_guard('operator', 'admin', 'superadmin')),
+    db: Session = Depends(get_db),
+):
+    from app.services.cima_binding import confirm
+    receipt = confirm(db, ctx, draft_id, body)
+    db.commit()
+    return receipt
 
 
 @router.get(
@@ -1023,6 +1046,8 @@ def stamp_billing_draft(
             status_code=409,
             detail="El timbrado está en proceso o su resultado es incierto. Conciliar con el PAC antes de reintentar.",
         )
+    from app.services.cima_binding import assert_confirmed
+    assert_confirmed(db, cid, draft_id)
     if _missing_fields(draft):
         raise HTTPException(status_code=422, detail="La prefactura tiene datos pendientes y no puede timbrarse.")
     try:
@@ -1053,6 +1078,11 @@ def stamp_billing_draft(
         raise HTTPException(status_code=409, detail="Otra solicitud ya reservó o emitió esta factura.")
     db.expire_all()
     draft = _get_draft_or_404(db, cid, draft_id)
+    try:
+        assert_confirmed(db, cid, draft_id)  # UPDATE above now holds the draft row lock.
+    except HTTPException:
+        db.rollback()
+        raise
     invoice_numbering.reserve(db, draft)
     fiscal_acts.append(db, draft, ctx, "stamp_reserved", before)
     db.commit()

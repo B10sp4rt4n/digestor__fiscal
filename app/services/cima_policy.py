@@ -73,6 +73,12 @@ def capture(db, company, draft_id, encoded, reference, *, revision_id=None):
     if not origin:
         exception(db, company, reference, 'commercial_origin_missing')
         return
+    binding = db.execute(text('''SELECT event_id,event_sha256,event_payload FROM cima_delivery_bindings
+        WHERE company_id=:company AND draft_id=:draft ORDER BY confirmed_at,event_id LIMIT 1'''),
+        {'company':company,'draft':draft_id}).mappings().first()
+    if not binding:
+        exception(db, company, reference, 'commercial_binding_unconfirmed')
+        return
     try:
         p = policy(db, company, origin['policy_version'])
     except HTTPException:
@@ -102,6 +108,7 @@ def capture(db, company, draft_id, encoded, reference, *, revision_id=None):
         cancellation_confirmed=False, cancellation_checked_at=None,
         policy_version=p['version'], environment='production',
         commercial_origin=json.loads(origin['origin_json']), revision_id=revision_id,
+        commercial_binding=dict(binding),
         replaces_uuids=replacements, source_reference=reference,
         receiver_rfc=receiver.get('Rfc').upper())
     persist(db, company, reference, payload)

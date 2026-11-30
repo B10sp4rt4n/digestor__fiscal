@@ -62,3 +62,37 @@ def test_native_sql_error_rolls_back_only_materialization_not_the_confirmed_invo
         conn.execute(text("UPDATE cima_delivery_recovery SET next_at=now()-interval '1 minute'"))
     with Session(engine) as db:
         assert cima_recovery.drain(db,CTX.tenant_id)=={'materialized':1};db.commit()
+
+
+def test_shadow_route_reads_undiscovered_audit_in_native_readonly_transaction(recovery_pg,monkeypatch):
+    from app.api.routers.cima_delivery_v1 import shadow_audits,ShadowAuditPage
+    from app.core.auth import SecurityContext
+    from app.models.user import User
+    from app.services import cima_shadow
+    engine,draft=recovery_pg
+    for key,value in {'CIMA_DELIVERY_ENABLED':True,'CIMA_DELIVERY_USERNAME':'shadow-reader',
+        'CIMA_DELIVERY_COMPANY_ID':CTX.tenant_id,'CIMA_DELIVERY_TARGET_COMPANY_ID':'target',
+        'CIMA_DELIVERY_EMITTER_RFC':'AAA010101AAA'}.items():monkeypatch.setattr(cima_policy.settings,key,value)
+    with Session(engine) as db:
+        for statement in (ROOT/'migrations/cima_delivery_events.sql').read_text().split(';'):
+            if statement.strip():db.execute(text(statement))
+        db.add(User(username='shadow-reader',tenant_id=CTX.tenant_id,role='viewer',is_active=True,hashed_password='synthetic'))
+        db.commit()
+    with Session(engine) as db:
+        result=shadow_audits(ShadowAuditPage(audit_kind='invoice'),
+            SecurityContext(tenant_id=CTX.tenant_id,user_id='shadow-reader',role='viewer'),db)
+        assert db.execute(text('SHOW transaction_read_only')).scalar()=='on'
+        assert db.execute(text('SHOW transaction_isolation')).scalar()=='repeatable read'
+        eligible=[row for row in result['candidates'] if row['state']=='eligible']
+        assert len(eligible)==1 and eligible[0]['subject_id']==draft
+        predicted=eligible[0]
+        for table in ('cima_delivery_journal','cima_delivery_events','cima_delivery_recovery',
+                      'cima_delivery_recovery_scan','cima_delivery_recovery_attempts','cima_delivery_exceptions'):
+            assert db.execute(text(f'SELECT count(*) FROM {table}')).scalar()==0
+        db.rollback()
+    with Session(engine) as db:
+        cima_recovery.drain(db,CTX.tenant_id);db.commit()
+        actual=db.execute(text('SELECT event_id,payload_sha256 FROM cima_delivery_journal')).first()
+        assert (str(actual[0]),actual[1])==(predicted['event_id'],predicted['payload_sha256'])
+        observed=cima_shadow.preview(db,CTX,'invoice')['candidates']
+        assert next(row for row in observed if row['audit_id']==predicted['audit_id'])['state']=='prepared'

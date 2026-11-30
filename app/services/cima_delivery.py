@@ -22,12 +22,15 @@ def canonical(value):
     return json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False)
 
 
-def authorize(db,ctx):
+def authorize(db,ctx,*,readonly=False):
     if not settings.CIMA_DELIVERY_ENABLED:
         raise HTTPException(404,'CIMA delivery is not enabled')
     if settings.AUTH_CONNECTOR!='jwt' or ctx.role!='viewer' or ctx.user_id!=settings.CIMA_DELIVERY_USERNAME or ctx.tenant_id!=settings.CIMA_DELIVERY_COMPANY_ID:
         raise HTTPException(403,'CIMA delivery scope denied')
-    user=db.query(User).filter_by(username=ctx.user_id,tenant_id=ctx.tenant_id,is_active=True,role='viewer').with_for_update(read=True).one_or_none()
+    query=db.query(User).filter_by(username=ctx.user_id,tenant_id=ctx.tenant_id,is_active=True,role='viewer')
+    if not readonly:
+        query=query.with_for_update(read=True)
+    user=query.one_or_none()
     if user is None:
         raise HTTPException(403,'CIMA delivery principal is not active')
     if not settings.CIMA_DELIVERY_EMITTER_RFC or not settings.CIMA_DELIVERY_TARGET_COMPANY_ID:

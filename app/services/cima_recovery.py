@@ -131,7 +131,7 @@ def verified_intent(db, item):
     return intent,last
 
 
-def materialize(db,item):
+def materialize(db,item,*,preview=False):
     from app.services import cima_policy
     intent,audit=verified_intent(db,item)
     if intent['environment']!='production':
@@ -144,14 +144,16 @@ def materialize(db,item):
         if not expected or hashlib.sha256(raw).hexdigest()!=expected:
             raise RecoveryError('fiscal_result_hash_mismatch')
         result=cima_policy.capture(db,item['company_id'],intent['draft_id'],intent['xml_base64'],
-            intent['source_reference'],revision_id=intent.get('revision_id'),captured_environment=intent['environment'])
+            intent['source_reference'],revision_id=intent.get('revision_id'),captured_environment=intent['environment'],preview=preview)
     else:
         checked=datetime.fromisoformat(intent['checked_at'])
         if checked.tzinfo is None:checked=checked.replace(tzinfo=timezone.utc)
         if checked>datetime.now(timezone.utc):raise RecoveryError('invalid_cancellation_time')
         result=cima_policy.capture_cancellation(db,SimpleNamespace(id=intent['cancellation_id'],
             company_id=item['company_id'],document_uuid=intent['document_uuid'],
-            document_hash=intent['document_hash'],checked_at=checked,status='cancelled'))
+            document_hash=intent['document_hash'],checked_at=checked,status='cancelled'),preview=preview)
+    if preview and isinstance(result,dict):
+        return result
     if result!='captured':
         raise RecoveryError(result or 'document_not_eligible')
 

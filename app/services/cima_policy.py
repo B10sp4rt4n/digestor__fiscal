@@ -64,28 +64,28 @@ def exception(db, company, reference, code):
         {'company': company, 'reference': reference, 'code': code})
 
 
-def capture(db, company, draft_id, encoded, reference, *, revision_id=None, captured_environment=None):
+def capture(db, company, draft_id, encoded, reference, *, revision_id=None, captured_environment=None, preview=False):
     """Materialize an already committed fiscal intent into the delivery journal."""
     if not enabled():
         return 'delivery_disabled'
     origin = db.execute(text('''SELECT * FROM cima_delivery_origins
         WHERE company_id=:company AND draft_id=:draft'''), {'company': company, 'draft': draft_id}).mappings().first()
     if not origin:
-        exception(db, company, reference, 'commercial_origin_missing')
+        if not preview: exception(db, company, reference, 'commercial_origin_missing')
         return 'commercial_origin_missing'
     binding = db.execute(text('''SELECT event_id,event_sha256,event_payload FROM cima_delivery_bindings
         WHERE company_id=:company AND draft_id=:draft ORDER BY confirmed_at,event_id LIMIT 1'''),
         {'company':company,'draft':draft_id}).mappings().first()
     if not binding:
-        exception(db, company, reference, 'commercial_binding_unconfirmed')
+        if not preview: exception(db, company, reference, 'commercial_binding_unconfirmed')
         return 'commercial_binding_unconfirmed'
     try:
         p = policy(db, company, origin['policy_version'])
     except HTTPException:
-        exception(db, company, reference, 'policy_unavailable')
+        if not preview: exception(db, company, reference, 'policy_unavailable')
         return 'policy_unavailable'
     if (captured_environment if captured_environment is not None else settings.timbracfdi_environment) != 'production':
-        exception(db, company, reference, 'nonproduction_document')
+        if not preview: exception(db, company, reference, 'nonproduction_document')
         return 'nonproduction_document'
     from app.services.cima_delivery import xml_identity
     identity = xml_identity(encoded)
@@ -111,6 +111,8 @@ def capture(db, company, draft_id, encoded, reference, *, revision_id=None, capt
         commercial_binding=dict(binding),
         replaces_uuids=replacements, source_reference=reference,
         receiver_rfc=receiver.get('Rfc').upper())
+    if preview:
+        return payload
     persist(db, company, reference, payload)
     return 'captured'
 
@@ -137,7 +139,7 @@ def persist(db, company, reference, payload):
         raise HTTPException(409,'cima_source_reference_conflict')
 
 
-def capture_cancellation(db, row):
+def capture_cancellation(db, row, *, preview=False):
     if not enabled() or row.status != 'cancelled':
         return 'cancellation_not_confirmed'
     reference = 'cancellation:' + row.id
@@ -146,7 +148,7 @@ def capture_cancellation(db, row):
         ORDER BY sequence LIMIT 1'''),
         {'company': row.company_id, 'uuid': row.document_uuid.lower(), 'hash': row.document_hash}).scalar()
     if not prior:
-        exception(db, row.company_id, reference, 'original_document_not_captured')
+        if not preview: exception(db, row.company_id, reference, 'original_document_not_captured')
         return 'original_document_not_captured'
     if not row.checked_at:
         raise HTTPException(409, 'cima_cancellation_time_missing')
@@ -154,6 +156,8 @@ def capture_cancellation(db, row):
     payload = json.loads(prior)
     payload.update(cancellation_confirmed=True,
         cancellation_checked_at=timestamp(row.checked_at).isoformat(), source_reference=reference)
+    if preview:
+        return payload
     persist(db, row.company_id, reference, payload)
     return 'captured'
 

@@ -113,3 +113,49 @@ utils/payment_source.py para REP canónicos y legados, con alcance por empresa
 y estado fiscal. La interfaz operational-data.ts conserva saldos desconocidos
 como null, separa monedas y reporta cuántas facturas no son evaluables.
 No se modificó esa rama ni se afirma una prueba HTTP/navegador de V2.
+
+## Auditorías todavía no descubiertas: sombra fiscal
+
+POST /v1/cima/deliveries/shadow-audits recibe audit_kind (invoice, rep,
+revision o cancellation), after (ID opaco) y limit (1 a 25). La cuenta lectora
+sigue restringida a su empresa y se revalida como usuario local activo. No se
+habilitó el endpoint en ningún servicio. En PostgreSQL el handler inicia una
+transacción REPEATABLE READ READ ONLY; rechaza una transacción ya abierta con
+escritura. El cierre de sesión la revierte, sin commit ni bloqueo FOR SHARE.
+
+Lee una página de todas las auditorías de esa fuente, no sólo de las filas
+registradas en recovery. Verifica la cadena hasta cada acto, el resultado fiscal,
+el ambiente original, los hashes del XML, el origen/vinculación comercial y la
+política actual. Comparte materialize(preview=True) y los constructores de payload
+con la ruta real. Los constructores en preview no escriben journal ni excepciones.
+El ID y hash predichos se comparan con los generados posteriormente en pruebas.
+
+| Estado | Interpretación |
+|---|---|
+| eligible | Acto confirmado y evidencia verificable; se prepararía un evento nuevo |
+| prepared | Evento idéntico ya guardado; todavía sin acuse persistido |
+| acknowledged | Evento idéntico con acuse guardado en origen; no es una consulta nueva a CIMA |
+| review | Falta vínculo/original, ambiente no acreditado, cambio de mapeo, conflicto de hashes o evidencia no verificable |
+| excluded | Acto no final, sin intención fiscal válida, capacidad inactiva o documento no productivo |
+
+La respuesta muestra motivo, identidad/hash del acto y, cuando la validación
+permite construirlo, propuesta, UUID, identidad/hash del evento y relaciones 04.
+No devuelve XML ni evidencia comercial en bruto. Una sustitución no cancela al
+original. La cancelación necesita el documento original ya capturado: sombra
+no lo incorpora implícitamente. Un fallo SQL interrumpe la evaluación; no se
+convierte en un resultado vacío exitoso.
+
+Cada fuente tiene paginación independiente, next_cursor y has_more. Una tabla
+faltante declara source_unavailable (cobertura desconocida). Completar una página
+no demuestra que no haya pendientes en otras fuentes, ni registros futuros. Se
+debe reiniciar una pasada para detectar commits tardíos anteriores al cursor.
+Los actos legados sin intención quedan excluidos explícitamente; su recuperación
+no se autoriza ni se infiere usando el ambiente configurado hoy.
+
+La ejecución conjunta ampliada aprobó 219 pruebas del flujo y 26 REP/SAT, sin
+fallidas ni omitidas, en PostgreSQL 16.2. Incluye el endpoint en transacción nativa
+de sólo lectura y coincidencia del evento predicho con el materializado después.
+La proyección operativa V2 se comprobó con sus SQL y fuente fijada por manifiesto;
+34 pruebas propias del consumidor V2 pasaron aparte. No son pruebas de navegador,
+SAT, PAC o banco reales. Evidencia y límites completos en CIMA:
+docs/cdc-native-postgres-validation.md. No se habilitó ninguna política/servicio.

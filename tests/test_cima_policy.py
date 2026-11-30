@@ -201,4 +201,46 @@ def test_shadow_evaluates_without_delivering_or_acknowledging(db,monkeypatch):
     monkeypatch.setattr(settings,'CIMA_DELIVERY_POLICY_SHADOW',True)
     result=service.poll(db,SimpleNamespace(tenant_id='source'))
     assert result['mode']=='shadow' and result['events']==[] and result['captured_documents']==1
+    assert result['candidates'][0]['eligible'] is True
+    assert result['candidates'][0]['reasons'] == ['captured_under_current_policy']
     assert db.execute(text('SELECT count(*) FROM cima_delivery_events')).scalar()==0
+
+
+def test_shadow_is_read_only_and_explains_ack_and_mapping(db, monkeypatch):
+    origin(db); capture(db)
+    event = service.poll(db, SimpleNamespace(tenant_id='source'))['events'][0]
+    db.execute(text('UPDATE cima_delivery_events SET acknowledgement_json=:ack WHERE event_id=:event'),
+               {'ack':'{}','event':event['event_id']})
+    db.commit()
+    monkeypatch.setattr(settings, 'CIMA_DELIVERY_POLICY_SHADOW', True)
+    from app.services import cima_recovery
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Shadow attempted mutation or recovery')
+    monkeypatch.setattr(cima_recovery, 'drain', forbidden)
+    monkeypatch.setattr(db, 'commit', forbidden)
+    db.execute(text('PRAGMA query_only = ON'))
+    result = service.poll(db, SimpleNamespace(tenant_id='source'))
+    assert result['events'] == []
+    assert result['candidates'][0]['eligible'] is False
+    assert result['candidates'][0]['reasons'] == ['already_acknowledged']
+    assert 'xml_base64' not in str(result) and 'event_payload' not in str(result)
+    assert service.poll(db, SimpleNamespace(tenant_id='source'), after=result['next_cursor'])['candidates'] == []
+
+
+def test_shadow_mapping_changes_exclude_and_scope_is_explicit(db, monkeypatch):
+    origin(db); capture(db); db.commit()
+    db.execute(text("UPDATE cima_delivery_policies SET cotiza_tenant_id='different'")); db.commit()
+    monkeypatch.setattr(settings, 'CIMA_DELIVERY_POLICY_SHADOW', True)
+    result = service.poll(db, SimpleNamespace(tenant_id='source'))
+    assert result['candidates'][0]['reasons'] == ['cotiza_tenant_changed']
+    assert result['candidates'][0]['eligible'] is False
+    assert 'unprocessed_audits_not_evaluated' in result['scope']
+    assert db.execute(text('SELECT count(*) FROM cima_delivery_events')).scalar() == 0
+
+
+def test_shadow_current_policy_eligible_and_other_tenant_hidden(db, monkeypatch):
+    origin(db); capture(db); db.commit()
+    db.execute(text("UPDATE cima_delivery_journal SET company_id='other'")); db.commit()
+    monkeypatch.setattr(settings, 'CIMA_DELIVERY_POLICY_SHADOW', True)
+    result = service.poll(db, SimpleNamespace(tenant_id='source'))
+    assert result['candidates'] == [] and result['captured_documents'] == 0

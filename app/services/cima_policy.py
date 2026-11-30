@@ -158,20 +158,53 @@ def capture_cancellation(db, row):
     return 'captured'
 
 
+def shadow_preview(db, ctx, p, limit=5, after=0):
+    """Read-only preview of captured events, never discovery or recovery execution.
+
+    This is a bounded journal page, not a census of unprocessed fiscal audits.
+    Do not return XML or the raw commercial evidence to the consumer.
+    """
+    rows = db.execute(text('''SELECT j.sequence,j.event_id,j.payload_sha256,j.payload_json,
+        e.acknowledgement_json FROM cima_delivery_journal j
+        LEFT JOIN cima_delivery_events e ON e.company_id=j.company_id AND e.event_id=j.event_id
+        WHERE j.company_id=:company AND j.sequence>:after
+        ORDER BY j.sequence LIMIT :limit'''),
+        {'company':ctx.tenant_id,'after':after,'limit':limit}).mappings().all()
+    candidates=[]
+    for row in rows:
+        payload=json.loads(row['payload_json'])
+        reasons=[]
+        if row['acknowledgement_json'] is not None: reasons.append('already_acknowledged')
+        if payload['target_company_id'] != p['target_company_id']: reasons.append('target_company_changed')
+        if payload['policy_version'] != p['version']: reasons.append('policy_version_changed')
+        if payload['commercial_origin']['cotiza_tenant_id'] != p['cotiza_tenant_id']: reasons.append('cotiza_tenant_changed')
+        candidates.append({'sequence':row['sequence'],'event_id':str(row['event_id']),
+            'payload_sha256':row['payload_sha256'],'document_uuid':payload['document_uuid'],
+            'document_kind':payload['document_kind'],
+            'action':'cancellation' if payload['cancellation_confirmed'] else 'document',
+            'eligible':not reasons,'reasons':reasons or ['captured_under_current_policy'],
+            'replaces_uuids':payload['replaces_uuids']})
+    count=db.execute(text('SELECT count(*) FROM cima_delivery_journal WHERE company_id=:company'),
+                     {'company':ctx.tenant_id}).scalar()
+    recovery=db.execute(text('''SELECT state,count(*) AS count FROM cima_delivery_recovery
+        WHERE company_id=:company GROUP BY state ORDER BY state'''),
+        {'company':ctx.tenant_id}).mappings().all()
+    return {'schema':'cdc-deliveries/1','events':[], 'next_cursor':rows[-1]['sequence'] if rows else 0,
+        'mode':'shadow','captured_documents':count,'candidates':candidates,
+        'recovery_states':[dict(row) for row in recovery],
+        'scope':'captured_journal_page; unprocessed_audits_not_evaluated'}
+
+
 def poll(db, ctx, limit=5, after=0):
     """Journal is the durable discovery cursor. No full-table draft scan."""
     p = policy(db, ctx.tenant_id)
     if (p['target_company_id'] != settings.CIMA_DELIVERY_TARGET_COMPANY_ID
             or p['emitter_rfc'] != settings.CIMA_DELIVERY_EMITTER_RFC):
         raise HTTPException(403, 'cima_policy_transport_mismatch')
+    if settings.CIMA_DELIVERY_POLICY_SHADOW:
+        return shadow_preview(db,ctx,p,limit,after)
     from app.services.cima_recovery import drain
     recovery=drain(db,ctx.tenant_id)
-    if settings.CIMA_DELIVERY_POLICY_SHADOW:
-        count = db.execute(text('SELECT count(*) FROM cima_delivery_journal WHERE company_id=:company'),
-                           {'company':ctx.tenant_id}).scalar()
-        db.commit()
-        return {'schema':'cdc-deliveries/1','events':[], 'next_cursor':0,
-                'mode':'shadow','captured_documents':count,'recovery':recovery}
     rows = db.execute(text('''SELECT j.sequence,j.event_id,j.payload_sha256,j.payload_json
         FROM cima_delivery_journal j LEFT JOIN cima_delivery_events e
         ON e.company_id=j.company_id AND e.event_id=j.event_id

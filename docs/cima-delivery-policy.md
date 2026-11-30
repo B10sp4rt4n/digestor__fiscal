@@ -84,3 +84,32 @@ Las pruebas de recuperación están en tests/test_cima_delivery_recovery.py y
 tests/test_cima_recovery_postgres.py; las últimas requieren PostgreSQL nativo.
 Esta propuesta no debe activarse antes de resolver esos bloqueos y probar
 el modo sombra. El piloto v1 debe quedar sin pendientes antes del cambio de modo.
+
+## Evaluación en sombra de sólo lectura
+
+Con POLICY_SHADOW=true, poll devuelve events=[] y candidates paginados del
+journal capturado: identidad y hash del evento, UUID, tipo, acción documental o
+cancelación, elegibilidad y motivos. No expone XML ni el texto de evidencia
+comercial. Una coincidencia con política/mapeo actuales es candidata; un acuse
+existente o un cambio de destino, versión o tenant Cotiza la excluye.
+
+Esta ruta no ejecuta drain/discover, no materializa, no confirma transacciones,
+no modifica cursores ni crea acuses. recovery_states sólo agrega el seguimiento
+ya existente por empresa. scope declara explícitamente que las auditorías aún
+no procesadas NO se han evaluado: cero candidatos no demuestra cero pendientes
+fiscales. La recuperación activa continúa exclusivamente en la ruta no sombra.
+La captura previa del journal y la simulación de auditorías pendientes requieren
+una evaluación independiente; no se activa ningún servicio para obtenerla.
+
+Verificación incremental: 21 pruebas locales de política/autorización aprobadas,
+incluidas consulta SQLite query_only, prohibición de commit/drain, exclusión por
+acuse/mapeo, paginación y aislamiento. No es evidencia de ejecución productiva.
+
+Revisión estática de consumidor CIMA V2: rama feat/cima-v2-selfhost, commit
+0804917db1dfb54e4029ddb01acf2401d5283d1b. read_suite usa transacción readonly
+para analytics y resuelve membresía administrativa activa del servidor.
+utils/cima_operational_data.py llama a payment_coverage.build_rows y comparte
+utils/payment_source.py para REP canónicos y legados, con alcance por empresa
+y estado fiscal. La interfaz operational-data.ts conserva saldos desconocidos
+como null, separa monedas y reporta cuántas facturas no son evaluables.
+No se modificó esa rama ni se afirma una prueba HTTP/navegador de V2.

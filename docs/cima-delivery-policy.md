@@ -71,9 +71,13 @@ Pruebas locales de política/outbox: tests/test_cima_policy.py (SQLite).
 No equivalen a pruebas PostgreSQL de concurrencia y rollback del receptor.
 El contrato, matriz completa y bloqueos de activación se documentan en CIMA,
 docs/digestor-delivery-v2.md. La vinculación durable ya tiene implementación y
-pruebas locales; la recuperación del journal también está implementada y probada
-con fallos controlados. Falta validación PostgreSQL conjunta y consumidores de
-saldos. Casos nuevos de vinculación en
+pruebas nativas; la recuperación del journal también pasó con fallos controlados.
+La validación conjunta final usó PostgreSQL 16.2: 191 pruebas del flujo, 26 de
+REP/SAT y 34 de Cotiza aprobadas, sin omitidas. Incluye continuidad de una misma
+referencia y evidencia a través de los tres módulos, con PAC sintético.
+Ver en CIMA docs/cdc-native-postgres-validation.md para límites y versiones.
+Queda revisar consumidores de saldos no cubiertos, PostgreSQL 17/CI v2 y modo
+sombra antes de activar. Casos de vinculación en
 tests/test_cima_binding.py, tests/test_cima_binding_creation.py y
 tests/test_cima_binding_postgres.py; estos últimos exigen PostgreSQL desechable.
 Las pruebas de recuperación están en tests/test_cima_delivery_recovery.py y

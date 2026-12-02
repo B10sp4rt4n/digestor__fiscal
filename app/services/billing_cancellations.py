@@ -108,11 +108,18 @@ def append_act(db, row, ctx, action, before, evidence=None):
         previous, previous_state = act.content_hash, data['state_after']
     if previous_state is not None and previous_state != before: fail('Estado de cancelación inconsistente')
     event_id = str(uuid.uuid4())
-    payload = canonical({'event_id': event_id, 'tenant_id': row.company_id, 'cancellation_id': row.id,
+    data = {'event_id': event_id, 'tenant_id': row.company_id, 'cancellation_id': row.id,'draft_id':row.draft_id,
         'sequence': len(acts)+1, 'actor_id': ctx.user_id, 'action': action, 'state_before': before,
         'state_after': row.status, 'previous_hash': previous, 'document_sha256': row.document_hash,
         'intent_sha256': digest(row.intent), 'recorded_at': datetime.now(timezone.utc).isoformat(),
-        'evidence': evidence or {}, 'support_scope': 'application_and_provider_response', 'signature_verified': False})
+        'evidence': evidence or {}, 'support_scope': 'application_and_provider_response', 'signature_verified': False}
+    from app.services.cima_recovery import cancellation_intent,audited_environment
+    from app.core.config import settings
+    if action=='reserved' and settings.CIMA_DELIVERY_POLICY_ENABLED:
+        data['delivery_environment']=settings.timbracfdi_environment
+    intent=cancellation_intent(row,environment=audited_environment(acts,'reserved'))
+    if intent is not None:data['delivery_intent']=intent
+    payload=canonical(data)
     db.add(CancellationAct(id=event_id, company_id=row.company_id, cancellation_id=row.id,
         sequence=len(acts)+1, payload=payload, content_hash=digest(payload)))
     db.flush()

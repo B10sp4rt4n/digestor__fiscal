@@ -117,6 +117,8 @@ class Settings(BaseSettings):
     SERVICE_VERSION: str = "0.1.0"
     DOCUMENT_QUEUE_WORKERS: int = 1
     CIMA_DELIVERY_ENABLED: bool = False
+    CIMA_DELIVERY_POLICY_ENABLED: bool = False
+    CIMA_DELIVERY_POLICY_SHADOW: bool = True
     CIMA_DELIVERY_USERNAME: str = ''
     CIMA_DELIVERY_COMPANY_ID: str = ''
     CIMA_DELIVERY_EMITTER_RFC: str = ''

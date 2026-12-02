@@ -98,7 +98,7 @@ class StartupTests(unittest.IsolatedAsyncioTestCase):
               "engine": SimpleNamespace(dialect=SimpleNamespace(name="sqlite")), "_seed_initial_admin": seed, "document_queue": queue,
               "outbound_delivery_worker": outbound,
               "sat_tracking_worker": scheduled,
-              "settings": SimpleNamespace(SAT_TRACKING_AUTOPOLL=False, LIVE_CANCEL_ENABLED=False, DOCUMENT_QUEUE_WORKERS=1, SYNC_OUTBOUND_AUTOPOLL=True, ALERTS_AUTOPOLL=False)}
+              "settings": SimpleNamespace(CIMA_DELIVERY_ENABLED=False, SAT_TRACKING_AUTOPOLL=False, LIVE_CANCEL_ENABLED=False, DOCUMENT_QUEUE_WORKERS=1, SYNC_OUTBOUND_AUTOPOLL=True, ALERTS_AUTOPOLL=False)}
         exec(compile(module, "candidate-lifespan", "exec"), ns)
         async with ns["lifespan"](None):
             pass

@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
@@ -132,6 +133,7 @@ class BillingDraftCreateRequest(BaseModel):
     emitter_regimen: str | None = None
     place_of_issue: str | None = None
     currency: str = "MXN"
+    exchange_rate: Decimal | None = Field(default=None, gt=0, max_digits=14, decimal_places=6, allow_inf_nan=False)
     payment_method: str = "PUE"
     payment_form: str = "01"
     series: str | None = "PF"
@@ -175,6 +177,7 @@ class BillingDraftUpdateRequest(BaseModel):
     emitter_regimen: str | None = None
     place_of_issue: str | None = None
     currency: str | None = None
+    exchange_rate: Decimal | None = Field(default=None, gt=0, max_digits=14, decimal_places=6, allow_inf_nan=False)
     payment_method: str | None = None
     payment_form: str | None = None
     series: str | None = None
@@ -200,6 +203,7 @@ class BillingDraftResponse(BaseModel):
     emitter_regimen: str | None = None
     place_of_issue: str | None = None
     currency: str
+    exchange_rate: Decimal | None = None
     payment_method: str
     payment_form: str
     series: str | None = None

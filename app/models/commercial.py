@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, String, Text, UniqueConstraint, Numeric
 from sqlalchemy.orm import relationship
 
 from app.db.base import Base
@@ -52,6 +52,7 @@ class BillingDraft(Base):
     place_of_issue = Column(String, nullable=False, default="32690", server_default="32690")
 
     currency = Column(String, nullable=False, default="MXN", server_default="MXN")
+    exchange_rate = Column(Numeric(14, 6), nullable=True)
     payment_method = Column(String, nullable=False, default="PUE", server_default="PUE")
     payment_form = Column(String, nullable=False, default="01", server_default="01")
     series = Column(String, nullable=True, default="PF")

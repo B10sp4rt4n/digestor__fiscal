@@ -37,7 +37,8 @@ def test_xml_units_match_decimal_calculation(quantity, price):
 
 
 @pytest.mark.parametrize("changes,reason", [
-    ({"currency": "USD"}, "unsupported_currency"),
+    ({"currency": "USD"}, "exchange_rate_required"),
+    ({"currency": "EUR"}, "unsupported_currency"),
     ({"payment_method": "PPD", "payment_form": "99"}, "unsupported_payment_method"),
     ({"payment_form": "99"}, "unsupported_payment_form"),
     ({"customer_rfc": "BAD"}, "customer_rfc_syntax"),

@@ -44,7 +44,10 @@ def get_draft(db, draft_id, ctx, lock=False):
 
 
 def payment_view(payment,receipt):
-    return {'id':payment.id, 'sequence':payment.sequence, 'reference':payment.reference,
+    data = json.loads(payment.declaration)
+    return {**({'received_amount':data['received_amount'], 'payment_currency':'MXN',
+               'exchange_rate':data['exchange_rate'], 'equivalence_dr':data['equivalence_dr']} if 'received_amount' in data else {}),
+        'id':payment.id, 'sequence':payment.sequence, 'reference':payment.reference,
         'amount':f'{payment.amount:.2f}','paid_at':payment.paid_at.isoformat()+'Z','payment_form':payment.payment_form,
         'balance_before':f'{payment.balance_before:.2f}','balance_after':f'{payment.balance_after:.2f}',
         'receipt_status':receipt.status,'receipt_uuid':receipt.uuid,'xml_base64':receipt.xml_base64,
@@ -105,7 +108,7 @@ def list_payments(draft_id: str, ctx: SecurityContext=Depends(read_roles), db: S
     invoice_ready = revisions.context(db, draft)[1] is None and not (
         (current_cancel := cancellations.find(db, draft)) and current_cancel.status in cancellations.BLOCKING)
     pending = sum(not item['fiscal_ready'] for item in result)
-    return {'supported':True, 'environment':settings.timbracfdi_environment, 'currency':'MXN','invoice_uuid':snapshot['uuid'],'total':snapshot['total'],
+    return {'supported':True, 'environment':settings.timbracfdi_environment, 'currency':snapshot.get('currency','MXN'),'payment_currency':'MXN','invoice_uuid':snapshot['uuid'],'total':snapshot['total'],
         'paid':f'{Decimal(snapshot["total"])-balance:.2f}','balance':f'{balance:.2f}',
         'receipt_stamp_enabled':settings.FISCAL_REP_STAMP_ENABLED,
         'invoice_fiscal_ready':invoice_ready, 'receipts_pending_count':pending,

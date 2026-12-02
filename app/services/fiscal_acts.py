@@ -1,6 +1,7 @@
 import hashlib
 import json
 import uuid
+from decimal import Decimal
 from datetime import datetime, timezone
 
 from app.models.fiscal_act import FiscalAct
@@ -30,6 +31,9 @@ def draft_digest(draft):
               "emitter_rfc", "emitter_name", "emitter_regimen", "place_of_issue", "currency",
               "payment_method", "payment_form", "series", "folio", "subtotal", "taxes", "total"]
     details = {field: str(getattr(draft, field, None)) for field in fields}
+    # Preserve hashes of historical MXN documents, which had no rate field.
+    if draft.currency == 'USD' or getattr(draft, 'exchange_rate', None) is not None:
+        details['exchange_rate'] = format(Decimal(str(draft.exchange_rate)), '.6f') if draft.exchange_rate is not None else None
     details["items"] = [{field: str(getattr(item, field, None)) for field in
         ("description", "quantity", "unit_price", "sat_product_code", "unit_code", "tax_object", "tax_rate")}
         for item in draft.items]

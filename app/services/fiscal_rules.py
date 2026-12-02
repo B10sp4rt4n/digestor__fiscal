@@ -39,7 +39,15 @@ def scenario_issues(draft):
     Syntax checks are NOT validation against SAT catalogs or taxpayer status.
     """
     issues = []
-    if draft.currency != "MXN": issues.append("unsupported_currency")
+    if draft.currency not in {"MXN", "USD"}: issues.append("unsupported_currency")
+    rate = getattr(draft, 'exchange_rate', None)
+    if draft.currency == 'USD':
+        try:
+            decimal_value(rate, positive=True)
+        except (ValueError, InvalidOperation):
+            issues.append('exchange_rate_required')
+    elif rate is not None and rate != 1:
+        issues.append('mxn_exchange_rate_must_be_one')
     ppd = draft.payment_method == "PPD" and settings.FISCAL_PPD_ENABLED and ppd_transport_is_allowed(draft.emitter_rfc)
     if draft.payment_method != "PUE" and not ppd: issues.append("unsupported_payment_method")
     if ppd:

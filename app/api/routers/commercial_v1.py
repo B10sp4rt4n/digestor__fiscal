@@ -160,6 +160,7 @@ def _serialize_draft(draft: BillingDraft) -> BillingDraftResponse:
         emitter_regimen=draft.emitter_regimen,
         place_of_issue=draft.place_of_issue,
         currency=draft.currency,
+        exchange_rate=getattr(draft, 'exchange_rate', None),
         payment_method=draft.payment_method,
         payment_form=draft.payment_form,
         series=draft.series,
@@ -369,6 +370,7 @@ def _build_preview_html(draft: BillingDraft, estimated_folio: str | None = None)
           <div>Estatus: <strong>{escape(draft.status)}</strong></div>
           <div>Método de pago: {escape(draft.payment_method or '')} | Forma de pago: {escape(draft.payment_form or '')}</div>
           <div>Moneda: {escape(draft.currency or 'MXN')}</div>
+          <div>Tipo de cambio de emisión (MXN por USD): {escape(str(getattr(draft, 'exchange_rate', None) or '-'))}</div>
           <div>Notas: {escape(draft.notes or '-')}</div>
 
           <table>
@@ -527,6 +529,7 @@ def _build_prefactura_pdf_html(draft: BillingDraft, is_stamped: bool = False) ->
     <tr><td class="lbl">Moneda</td><td class="val">{escape(draft.currency or 'MXN')}</td>
         <td class="lbl">Estatus</td><td class="val">{escape(draft.status)}</td></tr>
     {uuid_row}
+    <tr><td class="lbl">Tipo de cambio de emisión</td><td class="val" colspan="3">{escape(str(getattr(draft, 'exchange_rate', None) or '-'))} MXN por USD</td></tr>
   </table>
 
   <table class="items">
@@ -634,8 +637,9 @@ def _build_cfdi_xml(draft: BillingDraft) -> str:
         </cfdi:Impuestos>
         """
 
+    exchange_attr = f' TipoCambio="{unit_text(draft.exchange_rate)}"' if draft.currency == 'USD' else ''
     xml = f"""<?xml version=\"1.0\" encoding=\"utf-8\"?>
-<cfdi:Comprobante xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:cfdi=\"http://www.sat.gob.mx/cfd/4\" Moneda=\"{escape(draft.currency or 'MXN', quote=True)}\" Total=\"{draft.total:.2f}\" xsi:schemaLocation=\"http://www.sat.gob.mx/cfd/4 http://www.sat.gob.mx/sitio_internet/cfd/4/cfdv40.xsd\" Exportacion=\"01\" MetodoPago=\"{escape(draft.payment_method or 'PUE', quote=True)}\" TipoDeComprobante=\"I\" SubTotal=\"{draft.subtotal:.2f}\" FormaPago=\"{escape(draft.payment_form or '01', quote=True)}\" LugarExpedicion=\"{escape(draft.place_of_issue or '32690', quote=True)}\" Fecha=\"{fecha}\" Folio=\"{escape(folio, quote=True)}\"{serie_attr} Version=\"4.0\">
+<cfdi:Comprobante xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:cfdi=\"http://www.sat.gob.mx/cfd/4\" Moneda=\"{escape(draft.currency or 'MXN', quote=True)}\"{exchange_attr} Total=\"{draft.total:.2f}\" xsi:schemaLocation=\"http://www.sat.gob.mx/cfd/4 http://www.sat.gob.mx/sitio_internet/cfd/4/cfdv40.xsd\" Exportacion=\"01\" MetodoPago=\"{escape(draft.payment_method or 'PUE', quote=True)}\" TipoDeComprobante=\"I\" SubTotal=\"{draft.subtotal:.2f}\" FormaPago=\"{escape(draft.payment_form or '01', quote=True)}\" LugarExpedicion=\"{escape(draft.place_of_issue or '32690', quote=True)}\" Fecha=\"{fecha}\" Folio=\"{escape(folio, quote=True)}\"{serie_attr} Version=\"4.0\">
   {informacion_global_xml}
   <cfdi:Emisor Rfc=\"{escape(draft.emitter_rfc or '', quote=True)}\" Nombre=\"{escape(draft.emitter_name or '', quote=True)}\" RegimenFiscal=\"{escape(_normalize_regimen_code(draft.emitter_regimen or ''), quote=True)}\" />
   <cfdi:Receptor Rfc=\"{escape(customer_rfc, quote=True)}\" Nombre=\"{escape(customer_name, quote=True)}\" DomicilioFiscalReceptor=\"{escape(customer_zip, quote=True)}\" RegimenFiscalReceptor=\"{escape(customer_regimen, quote=True)}\" UsoCFDI=\"{escape(customer_use_cfdi, quote=True)}\" />
@@ -802,6 +806,7 @@ def create_billing_draft(
         place_of_issue=body.place_of_issue or "",
         currency=body.currency,
         payment_method=body.payment_method,
+        exchange_rate=body.exchange_rate,
         payment_form=body.payment_form,
         series='' if managed else body.series,
         folio=draft_id if managed else body.folio or draft_id,

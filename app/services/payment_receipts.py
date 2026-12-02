@@ -15,6 +15,8 @@ from app.services.fiscal_rules import money
 from app.services.payment_allocation import allocate, VERSION as ALLOCATION_VERSION
 from app.services.rep_validation import validate as validate_rep
 from app.services.timbracfdi_client import extract_stamp_uuid
+from app.services.payment_currency import usd_application, payment_tax
+from app.services.fiscal_rules import decimal_value
 
 CFDI = 'http://www.sat.gob.mx/cfd/4'
 PAGOS = 'http://www.sat.gob.mx/Pagos20'
@@ -35,8 +37,11 @@ def invoice_snapshot(draft):
         xml = base64.b64decode(draft.stamped_xml_base64, validate=True).decode('utf-8')
         if len(xml) > 5_000_000 or '<!DOCTYPE' in xml.upper(): raise ValueError()
         root = ET.fromstring(xml)
-        expected = {'Version': '4.0', 'TipoDeComprobante': 'I', 'Moneda': 'MXN', 'MetodoPago': 'PPD', 'FormaPago': '99', 'Exportacion': '01'}
+        expected = {'Version': '4.0', 'TipoDeComprobante': 'I', 'MetodoPago': 'PPD', 'FormaPago': '99', 'Exportacion': '01'}
         if root.tag != '{'+CFDI+'}Comprobante' or any(root.get(k) != v for k, v in expected.items()): raise ValueError()
+        currency = root.get('Moneda')
+        if currency not in {'MXN', 'USD'} or currency != draft.currency: raise ValueError()
+        if currency == 'USD' and decimal_value(root.get('TipoCambio'), positive=True) != getattr(draft, 'exchange_rate', None): raise ValueError()
         if root.get('Descuento'): raise ValueError()
         if root.find('c:CfdiRelacionados', NS) is not None and not getattr(draft, '_verified_revision_uuid', None): raise ValueError()
         emitter, customer = root.find('c:Emisor', NS), root.find('c:Receptor', NS)
@@ -73,16 +78,23 @@ def invoice_snapshot(draft):
         if not invoice_uuid: raise ValueError()
         emitted = datetime.fromisoformat(root.attrib['Fecha'])
         if emitted.tzinfo is None: emitted = emitted.replace(tzinfo=LOCAL)
-        return {'xml_sha256': digest(xml), 'uuid': invoice_uuid, 'total': str(total), 'base': str(subtotal), 'tax': str(tax),
+        return {**({'currency': 'USD', 'invoice_exchange_rate': root.get('TipoCambio')} if currency == 'USD' else {}),
+                'xml_sha256': digest(xml), 'uuid': invoice_uuid, 'total': str(total), 'base': str(subtotal), 'tax': str(tax),
                 'issued_at': emitted.astimezone(timezone.utc).isoformat(), 'place': root.attrib['LugarExpedicion'],
                 'emitter': dict(emitter.attrib), 'customer': dict(customer.attrib)}
     except (ValueError, KeyError, TypeError, ET.ParseError, ArithmeticError):
-        fail('El XML original no corresponde al perfil PPD/MXN/IVA16 soportado; requiere revisión')
+        fail('El XML original no corresponde al perfil PPD/MXN o USD/IVA16 soportado; requiere revisión')
 
 
-def declaration(body):
-    return {'reference': body.reference, 'amount': f'{body.amount:.2f}',
-            'paid_at_utc': body.paid_at.astimezone(timezone.utc).isoformat(), 'payment_form': body.payment_form}
+def declaration(body, snapshot):
+    result = {'reference': body.reference, 'amount': f'{body.amount:.2f}',
+              'paid_at_utc': body.paid_at.astimezone(timezone.utc).isoformat(), 'payment_form': body.payment_form}
+    if snapshot.get('currency') == 'USD':
+        try: result.update(usd_application(body.amount, body.exchange_rate))
+        except ValueError as exc: fail('Revisa el tipo de cambio del depósito (MXN por USD): '+str(exc))
+    elif body.exchange_rate not in (None, Decimal(1)):
+        fail('Una factura MXN recibe pagos MXN sin conversión')
+    return result
 
 
 def verify_payments(rows, snapshot):
@@ -90,6 +102,9 @@ def verify_payments(rows, snapshot):
     for sequence, row in enumerate(rows, 1):
         try:
             data = json.loads(row.declaration)
+            if snapshot.get('currency') == 'USD':
+                expected_fx = usd_application(data['received_amount'], data['exchange_rate'])
+                if any(data.get(key) != value for key, value in expected_fx.items()): raise ValueError()
             if (row.sequence != sequence or digest(row.declaration) != row.declaration_hash or canonical(data) != row.declaration
                 or row.invoice_hash != snapshot['xml_sha256'] or row.balance_before != balance or row.amount <= 0
                 or row.balance_after != balance - row.amount or row.balance_after < 0
@@ -103,7 +118,7 @@ def verify_payments(rows, snapshot):
                 or data['tax_base'] != f'{row.tax_base:.6f}' or data['tax_amount'] != f'{row.tax_amount:.6f}'):
                 raise ValueError()
             balance = row.balance_after; base += row.tax_base; tax += row.tax_amount
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, ArithmeticError):
             fail('Integridad del historial de pagos no verificable', 409)
     return balance, base, tax
 
@@ -176,7 +191,7 @@ def register(db, draft, body, ctx):
     snap = invoice_snapshot(draft)
     rows = db.query(BillingPayment).filter_by(company_id=draft.company_id,draft_id=draft.id).order_by(BillingPayment.sequence).all()
     balance, allocated_base, allocated_tax = verify_payments(rows, snap)
-    normalized = declaration(body)
+    normalized = declaration(body, snap)
     for row in rows:
         if row.idempotency_key == str(body.idempotency_key):
             original = json.loads(row.declaration)
@@ -191,10 +206,11 @@ def register(db, draft, body, ctx):
     if body.paid_at < datetime.fromisoformat(snap['issued_at']): fail('El pago antecede a la factura; anticipos fuera de alcance')
     if rows and body.paid_at.astimezone(timezone.utc).replace(tzinfo=None) < rows[-1].paid_at: fail('Registra los pagos en orden cronológico')
     if len(rows) >= 999: fail('Número de parcialidades fuera del perfil soportado')
-    if body.amount > balance: fail('El pago excede el saldo pendiente', 409)
-    remaining = balance - body.amount
+    applied = Decimal(normalized['amount'])
+    if applied > balance: fail('El pago excede el saldo pendiente', 409)
+    remaining = balance - applied
     try:
-        base,tax=allocate(snap,body.amount,balance,allocated_base,allocated_tax)
+        base,tax=allocate(snap,applied,balance,allocated_base,allocated_tax)
     except ValueError as exc:
         fail(str(exc))
     payment_id = str(uuid.uuid4())
@@ -205,7 +221,7 @@ def register(db, draft, body, ctx):
     encoded = canonical(normalized)
     payment = BillingPayment(id=payment_id, company_id=draft.company_id,draft_id=draft.id,sequence=len(rows)+1,
         idempotency_key=str(body.idempotency_key),reference=body.reference,paid_at=body.paid_at.astimezone(timezone.utc).replace(tzinfo=None),
-        payment_form=body.payment_form,amount=body.amount,balance_before=balance,balance_after=remaining,
+        payment_form=body.payment_form,amount=applied,balance_before=balance,balance_after=remaining,
         tax_base=base,tax_amount=tax,invoice_hash=snap['xml_sha256'],declaration=encoded,declaration_hash=digest(encoded))
     db.add(payment); db.flush()
     receipt = PaymentReceipt(company_id=draft.company_id,payment_id=payment.id,status='not_sent')
@@ -219,6 +235,10 @@ def build_xml(payment, *, now=None):
     if digest(payment.declaration) != payment.declaration_hash: fail('Declaración de pago alterada',409)
     now = now or datetime.now(timezone.utc)
     tax_text = f'{payment.tax_amount:.2f}' if data.get('allocation_version') == ALLOCATION_VERSION else f'{payment.tax_amount:.6f}'
+    received = Decimal(data.get('received_amount', str(payment.amount)))
+    equivalence = data.get('equivalence_dr', '1')
+    base_p = payment_tax(payment.tax_base, equivalence)
+    tax_p = payment_tax(payment.tax_amount, equivalence)
     root = ET.Element('{'+CFDI+'}Comprobante', {'Version':'4.0','Serie':'RP','Folio':payment.id,
         'Fecha':now.astimezone(LOCAL).strftime('%Y-%m-%dT%H:%M:%S'), 'SubTotal':'0','Moneda':'XXX','Total':'0',
         'TipoDeComprobante':'P','Exportacion':'01','LugarExpedicion':snap['place'],
@@ -229,17 +249,18 @@ def build_xml(payment, *, now=None):
     concepts = ET.SubElement(root,'{'+CFDI+'}Conceptos')
     ET.SubElement(concepts,'{'+CFDI+'}Concepto', {'ClaveProdServ':'84111506','Cantidad':'1','ClaveUnidad':'ACT','Descripcion':'Pago','ValorUnitario':'0','Importe':'0','ObjetoImp':'01'})
     pagos = ET.SubElement(ET.SubElement(root,'{'+CFDI+'}Complemento'),'{'+PAGOS+'}Pagos',{'Version':'2.0'})
-    ET.SubElement(pagos,'{'+PAGOS+'}Totales',{'MontoTotalPagos':f'{payment.amount:.2f}',
-        'TotalTrasladosBaseIVA16':f'{money(payment.tax_base):.2f}','TotalTrasladosImpuestoIVA16':f'{money(payment.tax_amount):.2f}'})
+    ET.SubElement(pagos,'{'+PAGOS+'}Totales',{'MontoTotalPagos':f'{received:.2f}',
+        'TotalTrasladosBaseIVA16':f'{money(base_p):.2f}','TotalTrasladosImpuestoIVA16':f'{money(tax_p):.2f}'})
     pago = ET.SubElement(pagos,'{'+PAGOS+'}Pago',{'FechaPago':payment.paid_at.replace(tzinfo=timezone.utc).astimezone(LOCAL).strftime('%Y-%m-%dT%H:%M:%S'),
-        'FormaDePagoP':payment.payment_form,'MonedaP':'MXN','TipoCambioP':'1','Monto':f'{payment.amount:.2f}', 'NumOperacion':payment.reference})
-    doc = ET.SubElement(pago,'{'+PAGOS+'}DoctoRelacionado',{'IdDocumento':snap['uuid'],'MonedaDR':'MXN','EquivalenciaDR':'1',
+        'FormaDePagoP':payment.payment_form,'MonedaP':'MXN','TipoCambioP':'1','Monto':f'{received:.2f}', 'NumOperacion':payment.reference})
+    doc = ET.SubElement(pago,'{'+PAGOS+'}DoctoRelacionado',{'IdDocumento':snap['uuid'],'MonedaDR':snap.get('currency','MXN'),'EquivalenciaDR':equivalence,
         'NumParcialidad':str(payment.sequence),'ImpSaldoAnt':f'{payment.balance_before:.2f}','ImpPagado':f'{payment.amount:.2f}',
         'ImpSaldoInsoluto':f'{payment.balance_after:.2f}','ObjetoImpDR':'02'})
     dr = ET.SubElement(ET.SubElement(doc,'{'+PAGOS+'}ImpuestosDR'),'{'+PAGOS+'}TrasladosDR')
     ET.SubElement(dr,'{'+PAGOS+'}TrasladoDR',{'BaseDR':f'{payment.tax_base:.6f}','ImpuestoDR':'002','TipoFactorDR':'Tasa', 'TasaOCuotaDR':'0.160000','ImporteDR':tax_text})
     pr = ET.SubElement(ET.SubElement(pago,'{'+PAGOS+'}ImpuestosP'),'{'+PAGOS+'}TrasladosP')
-    ET.SubElement(pr,'{'+PAGOS+'}TrasladoP',{'BaseP':f'{payment.tax_base:.6f}','ImpuestoP':'002','TipoFactorP':'Tasa', 'TasaOCuotaP':'0.160000','ImporteP':tax_text})
+    ET.SubElement(pr,'{'+PAGOS+'}TrasladoP',{'BaseP':f'{base_p:.6f}','ImpuestoP':'002','TipoFactorP':'Tasa', 'TasaOCuotaP':'0.160000',
+        'ImporteP':f'{tax_p:.6f}' if snap.get('currency') == 'USD' else tax_text})
     ET.register_namespace('cfdi',CFDI); ET.register_namespace('pago20',PAGOS); ET.register_namespace('xsi','http://www.w3.org/2001/XMLSchema-instance')
     return ET.tostring(root, encoding='unicode', xml_declaration=True)
 

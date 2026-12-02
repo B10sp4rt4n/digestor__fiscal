@@ -171,6 +171,10 @@ class PrefacturaPDF(FPDF):
             x += width
         self.set_y(end + 8)
 
+        rate = getattr(d, 'exchange_rate', None)
+        if d.currency == 'USD' and rate is not None:
+            self.set_y(self.block(MARGIN, self.get_y(), WIDTH, f'Tipo de cambio de emisión: {rate} MXN por USD', 8) + 6)
+
     def table_head(self):
         self.room(12)
         y, x = self.get_y(), MARGIN

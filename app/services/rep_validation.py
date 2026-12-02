@@ -9,6 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from threading import RLock
 from lxml import etree as E
+from app.services.payment_currency import payment_tax
 
 C = 'http://www.sat.gob.mx/cfd/4'
 P = 'http://www.sat.gob.mx/Pagos20'
@@ -121,9 +122,14 @@ def validate(xml, *, signed=False):
                 docs=pago.findall('p:DoctoRelacionado',NS);require(len(docs)==1,'profile.one_document')
                 require(pago.get('FechaPago','')<=root.get('Fecha',''),'rep.payment_not_future')
                 for doc in docs:
-                    require(doc.get('MonedaDR')=='MXN' and Decimal(doc.get('EquivalenciaDR','0'))==1 and doc.get('ObjetoImpDR')=='02','profile.mxn_document')
+                    currency = doc.get('MonedaDR')
+                    equivalence = Decimal(doc.get('EquivalenciaDR', '0'))
+                    require(currency in {'MXN', 'USD'} and equivalence.is_finite() and equivalence > 0
+                        and (currency != 'MXN' or equivalence == 1) and doc.get('ObjetoImpDR')=='02','profile.document_currency')
                     require(Decimal(doc.get('ImpSaldoAnt','-1'))-Decimal(doc.get('ImpPagado','-1'))==Decimal(doc.get('ImpSaldoInsoluto','-2')) and Decimal(doc.get('ImpPagado','0'))>0,'rep.balance_equation')
-                    require(Decimal(doc.get('ImpPagado','-1'))==Decimal(pago.get('Monto','-2')),'profile.full_payment_application')
+                    applied = Decimal(doc.get('ImpPagado', '-1'))
+                    received = Decimal(pago.get('Monto', '-2'))
+                    require((received * equivalence).quantize(Decimal('.01'), rounding=ROUND_HALF_UP) == applied,'profile.full_payment_application')
                     transfers=doc.findall('p:ImpuestosDR/p:TrasladosDR/p:TrasladoDR',NS)
                     require(len(transfers)==1 and doc.find('p:ImpuestosDR/p:RetencionesDR',NS) is None,'profile.one_iva_dr')
                     for transfer in transfers:
@@ -134,7 +140,8 @@ def validate(xml, *, signed=False):
                     if len(transfers)==len(ptrans)==1:
                         dr,pr=transfers[0],ptrans[0]
                         require(all(pr.get(k)==v for k,v in {'ImpuestoP':'002','TipoFactorP':'Tasa','TasaOCuotaP':'0.160000'}.items()),'profile.iva16_p')
-                        require(Decimal(pr.attrib['BaseP'])==Decimal(dr.attrib['BaseDR']) and Decimal(pr.attrib['ImporteP'])==Decimal(dr.attrib['ImporteDR']),'rep.dr_p_sums')
+                        require(Decimal(pr.attrib['BaseP'])==payment_tax(dr.attrib['BaseDR'], equivalence)
+                            and Decimal(pr.attrib['ImporteP'])==payment_tax(dr.attrib['ImporteDR'], equivalence),'rep.dr_p_sums')
                         if totals is not None:
                             rounding=lambda x:Decimal(x).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
                             require(Decimal(totals.get('MontoTotalPagos','-1'))==rounding(pago.attrib['Monto']),'rep.total_payments')

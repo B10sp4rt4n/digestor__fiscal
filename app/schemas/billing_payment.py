@@ -12,6 +12,7 @@ class RegisterPayment(BaseModel):
     amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
     paid_at: datetime
     payment_form: Literal['01', '02', '03', '04', '28']
+    exchange_rate: Decimal | None = Field(default=None, gt=0, max_digits=14, decimal_places=6, allow_inf_nan=False)
 
     @field_validator('paid_at')
     @classmethod

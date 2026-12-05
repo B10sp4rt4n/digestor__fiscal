@@ -4,7 +4,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from zoneinfo import ZoneInfo
+from app.services import fiscal_time
 from xml.etree import ElementTree as ET
 from lxml import etree as E
 from fastapi import HTTPException
@@ -184,7 +184,11 @@ def create(db, draft, body, ctx, payment_id=None):
     related = ET.Element('{'+C+'}CfdiRelacionados', {'TipoRelacion':'04'})
     ET.SubElement(related, '{'+C+'}CfdiRelacionado', {'UUID':folio})
     root.insert(0, related)
-    root.set('Fecha', datetime.now(ZoneInfo('America/Mexico_City')).strftime('%Y-%m-%dT%H:%M:%S'))
+    try:
+        issue_time = fiscal_time.local_time(root.get('LugarExpedicion'))
+    except fiscal_time.FiscalTimeError as exc:
+        fail(str(exc), 422)
+    root.set('Fecha', issue_time.strftime('%Y-%m-%dT%H:%M:%S'))
     root.set('Folio', rid); root.set('Serie', 'SRP' if payment_id else 'SF')
     changes = body.changes.model_dump(exclude_none=True)
     customer = root.find('c:Receptor', NS)
@@ -225,6 +229,19 @@ def validate_result(row, xml):
             and not (child.tag == '{'+C+'}Complemento' and not any(n.tag != '{'+T+'}TimbreFiscalDigital' for n in child))]
         return node.tag, sorted(attrs.items()), (node.text or '').strip(), children
     return business(expected) == business(actual) and extract_stamp_uuid(xml).lower() != row.source_uuid
+
+
+def assert_prepared_issue_time(db, row):
+    """No enviar solicitudes antiguas si su hora no coincide con el lugar."""
+    acts, _ = verify(db, row)
+    try:
+        root = parse(row.request_xml)
+        prepared_at = datetime.fromisoformat(json.loads(acts[0].payload)['recorded_at'])
+        wall = datetime.fromisoformat(root.attrib['Fecha'])
+        if not fiscal_time.prepared_wall_time_matches(root.attrib['LugarExpedicion'], wall, prepared_at):
+            raise fiscal_time.FiscalTimeError('La hora no corresponde al lugar de expedición')
+    except (fiscal_time.FiscalTimeError, ValueError, KeyError, TypeError, IndexError) as exc:
+        fail('La sustitución necesita revisar su hora fiscal. Descártala y vuelve a prepararla; no se contactó al PAC.', 422)
 
 
 def view(db, draft, payment_id=None):

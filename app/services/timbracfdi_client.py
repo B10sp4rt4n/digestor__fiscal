@@ -2,7 +2,7 @@ import base64
 import html
 import json as _json
 import re as _re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from textwrap import dedent
 from typing import Any
 from xml.etree import ElementTree
@@ -10,6 +10,7 @@ from xml.etree import ElementTree
 import requests
 
 from app.core.config import settings
+from app.services import fiscal_time
 
 
 class TimbraCFDIConfigurationError(RuntimeError):
@@ -107,7 +108,7 @@ _DEMO_CFDI_XML_TEMPLATE = dedent(
 
 
 def build_demo_cfdi_xml(folio: str | None = None) -> str:
-    issue_time = datetime.now(timezone.utc) - timedelta(hours=settings.TIMBRACFDI_EMIT_OFFSET_HOURS)
+    issue_time = fiscal_time.local_time('32690')
     fecha = issue_time.strftime("%Y-%m-%dT%H:%M:%S")
     folio_value = folio or str(int(issue_time.timestamp()))
     return _DEMO_CFDI_XML_TEMPLATE.format(fecha=fecha, folio=folio_value)
@@ -124,7 +125,7 @@ def timbra_demo_cfdi(folio: str | None = None, id_comprobante: str | None = None
             "El timbrado demo está deshabilitado en modo productivo. Usa `/timbracfdi/timbra` con tu XML real."
         )
 
-    folio_value = folio or str(int((datetime.now(timezone.utc) - timedelta(hours=settings.TIMBRACFDI_EMIT_OFFSET_HOURS)).timestamp()))
+    folio_value = folio or str(int(datetime.now(timezone.utc).timestamp()))
     xml_base64 = build_demo_cfdi_xml_base64(folio=folio_value)
     support_id = id_comprobante or f"digestor-demo-{folio_value}"
     return timbra_cfdi(xml_base64=xml_base64, id_comprobante=support_id)
@@ -427,6 +428,17 @@ def validate_rfc_via_pac(
             "pac_available": bool,
         }
     """
+    # Esta comprobación intenta timbrar un CFDI sintético. El nombre del
+    # entorno no basta: comprobar también el destino exacto antes de enviarlo.
+    from app.core.fiscal_sandbox import ppd_transport_is_sandbox
+    if not ppd_transport_is_sandbox():
+        return {
+            "rfc_valid": None,
+            "active_in_padron": None,
+            "pac_error_code": None,
+            "pac_message": "La verificación con PAC sólo está disponible en el entorno de pruebas; no se envió ningún CFDI.",
+            "pac_available": False,
+        }
     if not is_configured():
         return {
             "rfc_valid": None,
@@ -436,7 +448,7 @@ def validate_rfc_via_pac(
             "pac_available": False,
         }
 
-    issue_time = datetime.now(timezone.utc) - timedelta(hours=settings.TIMBRACFDI_EMIT_OFFSET_HOURS)
+    issue_time = fiscal_time.local_time('32690')
     fecha = issue_time.strftime("%Y-%m-%dT%H:%M:%S")
     folio = f"VAL-{int(issue_time.timestamp())}"
 

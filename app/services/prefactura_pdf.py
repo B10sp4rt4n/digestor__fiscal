@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from app.services import fiscal_time
 
 from fpdf import FPDF
 
@@ -17,10 +17,6 @@ MARGIN = 17
 WIDTH = 176
 BOTTOM = 271
 COLS = (8, 84, 18, 32, 34)
-
-
-def local_now():
-    return datetime.now(ZoneInfo('America/Mexico_City'))
 
 
 def clean(value, fallback='-'):
@@ -46,10 +42,11 @@ def unit_amount(value):
 
 
 class PrefacturaPDF(FPDF):
-    def __init__(self, draft, folio, estimated, generated_at, uuid_cfdi):
+    def __init__(self, draft, folio, estimated, generated_at, uuid_cfdi, time_label):
         super().__init__(orientation='P', unit='mm', format='A4')
         self.draft, self.folio, self.estimated = draft, clean(folio), estimated
         self.generated_at, self.uuid_cfdi = generated_at, uuid_cfdi
+        self.time_label = time_label
         self.stamped = draft.stamp_status == 'stamped'
         self.face = 'Helvetica'
         for directory in ('/usr/share/fonts/truetype/dejavu', '/usr/local/share/fonts', '/app/fonts'):
@@ -131,7 +128,7 @@ class PrefacturaPDF(FPDF):
         self.line(MARGIN, 278, MARGIN + WIDTH, 278)
         self.font(6.5, color=MUTED)
         self.set_xy(MARGIN, 281)
-        self.cell(135, 4, self.generated_at.strftime('Generado el %d/%m/%Y a las %H:%M (CDMX)'))
+        self.cell(135, 4, self.generated_at.strftime('Generado el %d/%m/%Y a las %H:%M') + ' (' + self.time_label + ')')
         self.set_xy(155, 281)
         self.cell(38, 4, f'Página {self.page_no()} de {{nb}}', align='R')
         self.set_xy(MARGIN, 285)
@@ -286,11 +283,16 @@ class PrefacturaPDF(FPDF):
 
 
 def render_prefactura_pdf(draft, *, display_folio, estimated_folio=None, generated_at=None, uuid_cfdi=''):
-    generated_at = generated_at or local_now()
+    generated_at = generated_at or datetime.now(timezone.utc)
     if generated_at.tzinfo is None:
         generated_at = generated_at.replace(tzinfo=timezone.utc)
-    generated_at = generated_at.astimezone(ZoneInfo('America/Mexico_City'))
-    pdf = PrefacturaPDF(draft, estimated_folio or display_folio, bool(estimated_folio), generated_at, uuid_cfdi)
+    try:
+        generated_at = fiscal_time.local_time(draft.place_of_issue, generated_at)
+        time_label = 'hora de expedición'
+    except fiscal_time.FiscalTimeError:
+        generated_at = generated_at.astimezone(timezone.utc)
+        time_label = 'UTC; zona pendiente'
+    pdf = PrefacturaPDF(draft, estimated_folio or display_folio, bool(estimated_folio), generated_at, uuid_cfdi, time_label)
     pdf.add_page()
     pdf.recipient()
     pdf.payment()

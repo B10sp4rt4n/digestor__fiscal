@@ -80,6 +80,7 @@ def action(draft_id, operation, body, ctx, db, payment_id=None):
         if payment_id and not (settings.FISCAL_REP_STAMP_ENABLED and settings.FISCAL_PPD_ENABLED): svc.fail('Timbrado REP sandbox deshabilitado', 503)
         if row.status not in {'prepared', 'rejected'} or row.result_xml or row.result_uuid:
             svc.fail('La sustitución ya fue enviada o requiere conciliación; no repetir')
+        svc.assert_prepared_issue_time(db, row)
         before = row.status; row.status = 'processing'; svc.append(db, row, ctx, 'reserved', before)
         revision_id, request_xml, emitter = row.id, row.request_xml, draft.emitter_rfc
         db.commit()

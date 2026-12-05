@@ -143,15 +143,27 @@ def materialize(db,item,*,preview=False):
         expected=audit.get('result_sha256') if item['audit_kind']=='revision' else audit.get('evidence_refs',{}).get('result_xml_sha256')
         if not expected or hashlib.sha256(raw).hexdigest()!=expected:
             raise RecoveryError('fiscal_result_hash_mismatch')
+        fiscal_enabled=settings.CIMA_DELIVERY_FISCAL_ONLY_ENABLED
         result=cima_policy.capture(db,item['company_id'],intent['draft_id'],intent['xml_base64'],
-            intent['source_reference'],revision_id=intent.get('revision_id'),captured_environment=intent['environment'],preview=preview)
+            intent['source_reference'],revision_id=intent.get('revision_id'),captured_environment=intent['environment'],
+            preview=preview or fiscal_enabled)
+        if fiscal_enabled and result in ('commercial_origin_missing', 'commercial_binding_unconfirmed'):
+            proof={'audit_kind':item['audit_kind'],'audit_id':item['audit_id'],'audit_sha256':item['audit_sha256']}
+            result=cima_policy.capture_fiscal(db,item['company_id'],intent['draft_id'],intent['xml_base64'],
+                intent['source_reference'],proof,revision_id=intent.get('revision_id'),
+                captured_environment=intent['environment'],preview=preview)
+        elif fiscal_enabled and isinstance(result,dict) and not preview:
+            result=cima_policy.capture(db,item['company_id'],intent['draft_id'],intent['xml_base64'],
+                intent['source_reference'],revision_id=intent.get('revision_id'),
+                captured_environment=intent['environment'],preview=False)
     else:
         checked=datetime.fromisoformat(intent['checked_at'])
         if checked.tzinfo is None:checked=checked.replace(tzinfo=timezone.utc)
         if checked>datetime.now(timezone.utc):raise RecoveryError('invalid_cancellation_time')
         result=cima_policy.capture_cancellation(db,SimpleNamespace(id=intent['cancellation_id'],
             company_id=item['company_id'],document_uuid=intent['document_uuid'],
-            document_hash=intent['document_hash'],checked_at=checked,status='cancelled'),preview=preview)
+            document_hash=intent['document_hash'],checked_at=checked,status='cancelled'),preview=preview,
+            fiscal_proof={'audit_kind':item['audit_kind'],'audit_id':item['audit_id'],'audit_sha256':item['audit_sha256']})
     if preview and isinstance(result,dict):
         return result
     if result!='captured':

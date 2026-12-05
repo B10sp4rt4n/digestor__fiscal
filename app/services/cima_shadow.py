@@ -21,15 +21,14 @@ def evaluate(db, company, item, policy):
             'subject_id':item['subject_id'], 'audit_sha256':item['audit_sha256']}
     try:
         payload = cima_recovery.materialize(db, item, preview=True)
-        if (payload['target_company_id'] != policy['target_company_id']
-                or payload['policy_version'] != policy['version']
-                or payload['commercial_origin']['cotiza_tenant_id'] != policy['cotiza_tenant_id']):
+        if not cima_policy.matches_policy(payload, policy):
             raise cima_recovery.RecoveryError('current_policy_mapping_mismatch')
         serialized = cima_policy.canonical(payload)
         digest = hashlib.sha256(serialized.encode()).hexdigest()
-        event = str(uuid5(NAMESPACE_URL, 'cdc-cfdi/2:' + company + ':' + digest))
+        event = str(uuid5(NAMESPACE_URL, payload['schema'] + ':' + company + ':' + digest))
         safe.update(document_uuid=payload['document_uuid'],document_kind=payload['document_kind'],
-            proposal_id=payload['commercial_origin']['proposal_id'],
+            proposal_id=payload.get('commercial_origin', {}).get('proposal_id'),
+            origin_type='fiscal_only' if payload['schema']=='cdc-cfdi/3' else 'commercial',
             source_reference=payload['source_reference'],event_id=event,payload_sha256=digest,
             replaces_uuids=payload['replaces_uuids'],
             action='cancellation' if payload['cancellation_confirmed'] else 'document')
@@ -37,7 +36,8 @@ def evaluate(db, company, item, policy):
             FROM cima_delivery_journal j LEFT JOIN cima_delivery_events e
             ON e.company_id=j.company_id AND e.event_id=j.event_id
             WHERE j.company_id=:company AND j.source_reference=:reference'''),
-            {'company':company,'reference':payload['source_reference']}).mappings().first()
+            {'company':company,'reference':('fiscal:' if payload['schema']=='cdc-cfdi/3' else '')
+                + payload['source_reference']}).mappings().first()
         if prior and prior['payload_sha256'] != digest:
             raise cima_recovery.RecoveryError('cima_source_reference_conflict')
         collision = db.execute(text('''SELECT 1 FROM cima_delivery_journal

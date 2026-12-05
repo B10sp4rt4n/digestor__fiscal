@@ -137,13 +137,12 @@ def acknowledge(db,ctx,receipt):
         {'company':ctx.tenant_id,'event':receipt['event_id']}).first()
     if not row:raise HTTPException(404,'CIMA delivery not found')
     payload=json.loads(row[3])
-    if payload.get('schema')=='cdc-cfdi/2':
+    if payload.get('schema') in ('cdc-cfdi/2','cdc-cfdi/3'):
         if not settings.CIMA_DELIVERY_POLICY_ENABLED:
             raise HTTPException(403,'CIMA policy delivery disabled')
-        from app.services.cima_policy import policy
+        from app.services.cima_policy import policy, matches_policy
         active=policy(db,ctx.tenant_id,payload['policy_version'])
-        if (payload['target_company_id']!=active['target_company_id'] or
-                payload['commercial_origin']['cotiza_tenant_id']!=active['cotiza_tenant_id']):
+        if not matches_policy(payload,active):
             raise HTTPException(403,'CIMA policy mapping changed')
     if row[0]!=receipt['payload_sha256'] or receipt['company_id']!=settings.CIMA_DELIVERY_TARGET_COMPANY_ID or str(row[2])!=receipt['document_uuid']:
         raise HTTPException(409,'CIMA acknowledgement identity conflict')

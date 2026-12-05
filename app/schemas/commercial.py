@@ -203,6 +203,7 @@ class BillingDraftResponse(BaseModel):
     emitter_regimen: str | None = None
     place_of_issue: str | None = None
     place_of_issue_timezone: str | None = None
+    prepared_at_local: str | None = None
     currency: str
     exchange_rate: Decimal | None = None
     payment_method: str

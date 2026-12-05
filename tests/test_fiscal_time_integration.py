@@ -11,6 +11,7 @@ from app.api.routers import commercial_v1
 from app.services import fiscal_time, payment_receipts
 from app.services.fiscal_acts import digest
 from test_fiscal_rules import draft
+from test_billing_stamp_integration import CTX, db, block_network
 
 
 @pytest.mark.parametrize('cp,expected', [
@@ -34,6 +35,27 @@ def test_unknown_expedition_cannot_generate_an_invoice():
         commercial_v1._build_cfdi_xml(draft(place_of_issue='31001'))
     assert error.value.status_code == 422
     assert 'zona' in str(error.value.detail)
+
+
+def test_unknown_zone_never_reserves_or_calls_the_provider(db, monkeypatch):
+    value = draft(place_of_issue='31001')
+    value.id = 'synthetic-draft'
+    value.company_id = CTX.tenant_id
+    for item in value.items: item.company_id = CTX.tenant_id
+    db.add(value); db.commit()
+    called = []
+    monkeypatch.setattr(commercial_v1.timbracfdi_client, 'timbra_cfdi', lambda **kw: called.append(kw))
+    with pytest.raises(HTTPException) as error:
+        commercial_v1.stamp_billing_draft(value.id, commercial_v1.BillingDraftStampRequest(), None, CTX, db)
+    assert error.value.status_code == 422 and 'zona' in str(error.value.detail)
+    assert not called and value.stamp_status == 'not_sent'
+
+
+def test_serialized_preparation_time_uses_creation_instant_and_expedition_zone():
+    value = draft(place_of_issue='22000', created_at=datetime(2026, 12, 5, 1, 49, 13))
+    response = commercial_v1._serialize_draft(value)
+    assert response.place_of_issue_timezone == 'America/Tijuana'
+    assert response.prepared_at_local == '2026-12-04T17:49:13'
 
 
 def test_existing_payment_snapshot_keeps_legacy_evidence_but_detects_tampering():

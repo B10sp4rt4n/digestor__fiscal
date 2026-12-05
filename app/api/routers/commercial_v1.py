@@ -149,8 +149,13 @@ def _serialize_draft(draft: BillingDraft) -> BillingDraftResponse:
     missing_fields = _missing_fields(draft)
     try:
         issue_zone = fiscal_time.zone_name(draft.place_of_issue)
+        created = draft.created_at
+        if created and created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        prepared_at_local = fiscal_time.local_time(draft.place_of_issue, created).strftime('%Y-%m-%dT%H:%M:%S') if created else None
     except fiscal_time.FiscalTimeError:
         issue_zone = None
+        prepared_at_local = None
     if draft.place_of_issue and issue_zone is None:
         missing_fields = list(dict.fromkeys(missing_fields + ['place_of_issue_timezone']))
     return BillingDraftResponse(
@@ -168,6 +173,7 @@ def _serialize_draft(draft: BillingDraft) -> BillingDraftResponse:
         emitter_regimen=draft.emitter_regimen,
         place_of_issue=draft.place_of_issue,
         place_of_issue_timezone=issue_zone,
+        prepared_at_local=prepared_at_local,
         currency=draft.currency,
         exchange_rate=getattr(draft, 'exchange_rate', None),
         payment_method=draft.payment_method,

@@ -336,3 +336,25 @@ def test_empty_provider_success_is_unknown_not_an_issued_replacement(db, monkeyp
     assert action(db,'stamp')['history'][0]['status'] == 'unknown'
     with pytest.raises(HTTPException):action(db,'stamp')
     assert provider.call_count == 1
+
+
+def test_replacement_uses_issuer_zone_without_rewriting_original(db, monkeypatch):
+    from app.services import fiscal_time
+    invoice = seed_valid(db)
+    root = ET.fromstring(base64.b64decode(invoice.stamped_xml_base64))
+    root.set('LugarExpedicion', '32690')
+    invoice.stamped_xml_base64 = base64.b64encode(ET.tostring(root)).decode()
+    invoice.place_of_issue = '32690'
+    db.commit()
+    original = invoice.stamped_xml_base64
+    payload = request(db)
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 5, 1, 49, 13, tzinfo=timezone.utc).astimezone(tz)
+    monkeypatch.setattr(fiscal_time, 'datetime', Clock)
+    prepared = action(db, 'create', payload)
+    replacement = ET.fromstring(base64.b64decode(prepared['history'][0]['request_xml_base64']))
+    assert replacement.get('LugarExpedicion') == '32690'
+    assert replacement.get('Fecha') == '2026-12-04T18:49:13'
+    assert invoice.stamped_xml_base64 == original

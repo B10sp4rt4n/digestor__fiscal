@@ -66,7 +66,7 @@ def test_routes_validate_bounded_queries_and_explicit_pairs():
 
 
 def test_invalid_classification_never_reserves_or_calls_pac(monkeypatch):
-    draft = SimpleNamespace(status='ready_to_stamp', stamp_status='not_sent', stamped_at=None, stamped_xml_base64=None, place_of_issue='01000',
+    draft = SimpleNamespace(status='ready_to_stamp', stamp_status='not_sent', stamped_at=None, stamped_xml_base64=None, place_of_issue='01000', currency='MXN',
       items=[SimpleNamespace(sat_product_code='00000000', unit_code='E48')])
     monkeypatch.setattr(commercial_v1, '_get_draft_or_404', lambda *args: draft)
     monkeypatch.setattr(commercial_v1, '_missing_fields', lambda draft: [])

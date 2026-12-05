@@ -580,7 +580,7 @@ def _build_prefactura_pdf_html(draft: BillingDraft, is_stamped: bool = False) ->
 </html>"""
 
 
-def _build_cfdi_xml(draft: BillingDraft) -> str:
+def _build_cfdi_xml(draft: BillingDraft, *, expected_issue_date=None) -> str:
     missing = _missing_fields(draft)
     if missing:
         raise HTTPException(
@@ -596,6 +596,8 @@ def _build_cfdi_xml(draft: BillingDraft) -> str:
         issue_time = fiscal_time.local_time(draft.place_of_issue)
     except fiscal_time.FiscalTimeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if expected_issue_date is not None and issue_time.date() != expected_issue_date:
+        raise HTTPException(status_code=422, detail={"error_code": "LOCAL_ISSUE_DATE_CHANGED", "message": "Cambió el día local de emisión. Actualiza el tipo de cambio; no se envió al PAC."})
     fecha = issue_time.strftime("%Y-%m-%dT%H:%M:%S")
     folio = draft.folio or draft.id
     serie_attr = (f' Serie="{escape(draft.series or "PF", quote=True)}"'
@@ -1088,6 +1090,11 @@ def stamp_billing_draft(
         raise HTTPException(status_code=422, detail="La prefactura tiene datos pendientes y no puede timbrarse.")
     try:
         fiscal_time.zone_name(draft.place_of_issue)
+        if (draft.currency or '').upper() == 'USD':
+            if body.expected_issue_date is None:
+                raise HTTPException(status_code=422, detail="Confirma el día local del tipo de cambio antes de timbrar USD; no se envió al PAC.")
+            if fiscal_time.local_time(draft.place_of_issue).date() != body.expected_issue_date:
+                raise HTTPException(status_code=422, detail={"error_code": "LOCAL_ISSUE_DATE_CHANGED", "message": "Cambió el día local de emisión. Actualiza el tipo de cambio; no se envió al PAC."})
     except fiscal_time.FiscalTimeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
@@ -1132,7 +1139,7 @@ def stamp_billing_draft(
     try:
         if not sat_catalog.validate_pairs([{"itemNumber": index + 1, "satProductCode": item.sat_product_code, "unitCode": item.unit_code} for index, item in enumerate(draft.items)])['valid']:
             raise ValueError('La clasificación cambió antes de reservar el timbrado')
-        xml = _build_cfdi_xml(draft)
+        xml = _build_cfdi_xml(draft, expected_issue_date=body.expected_issue_date if (draft.currency or '').upper() == 'USD' else None)
         xml_base64 = base64.b64encode(xml.encode("utf-8")).decode("ascii")
         business_hash = invoice_recovery.business_digest(xml)
     except Exception as exc:

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -225,6 +225,7 @@ class BillingDraftResponse(BaseModel):
 
 class BillingDraftStampRequest(BaseModel):
     id_comprobante: str | None = Field(default=None, description="Id opcional para soporte/trace en el PAC.")
+    expected_issue_date: date | None = Field(default=None, description="Día local validado para el tipo de cambio de CFDI USD.")
 
     model_config = {
         "json_schema_extra": {

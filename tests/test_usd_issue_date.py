@@ -32,6 +32,7 @@ def test_xml_uses_same_local_date_as_confirmed_rate(monkeypatch):
     with pytest.raises(HTTPException) as error:
         api._build_cfdi_xml(value, expected_issue_date=date(2026, 12, 5))
     assert error.value.status_code == 422
+    assert error.value.detail['error_code'] == 'LOCAL_ISSUE_DATE_CHANGED'
 
 
 @pytest.mark.parametrize('expected', [None, date(2026, 12, 5)])
@@ -46,6 +47,8 @@ def test_unconfirmed_or_wrong_rate_day_never_reserves_or_calls_pac(db, monkeypat
     with pytest.raises(HTTPException) as error:
         api.stamp_billing_draft(value.id, api.BillingDraftStampRequest(expected_issue_date=expected), None, CTX, db)
     assert error.value.status_code == 422
+    if expected is not None:
+        assert error.value.detail['error_code'] == 'LOCAL_ISSUE_DATE_CHANGED'
     assert value.stamp_status == 'not_sent'
     provider.assert_not_called()
 
@@ -60,6 +63,7 @@ def test_midnight_after_reservation_releases_without_pac(db, monkeypatch):
     with pytest.raises(HTTPException) as error:
         api.stamp_billing_draft(value.id, api.BillingDraftStampRequest(expected_issue_date=date(2026, 12, 4)), None, CTX, db)
     assert error.value.status_code == 422
+    assert error.value.detail['error_code'] == 'LOCAL_ISSUE_DATE_CHANGED'
     db.refresh(value)
     assert value.stamp_status == 'not_sent'
     provider.assert_not_called()

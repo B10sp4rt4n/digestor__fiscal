@@ -597,7 +597,7 @@ def _build_cfdi_xml(draft: BillingDraft, *, expected_issue_date=None) -> str:
     except fiscal_time.FiscalTimeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if expected_issue_date is not None and issue_time.date() != expected_issue_date:
-        raise HTTPException(status_code=422, detail="Cambió el día local de emisión. Actualiza el tipo de cambio; no se envió al PAC.")
+        raise HTTPException(status_code=422, detail={"error_code": "LOCAL_ISSUE_DATE_CHANGED", "message": "Cambió el día local de emisión. Actualiza el tipo de cambio; no se envió al PAC."})
     fecha = issue_time.strftime("%Y-%m-%dT%H:%M:%S")
     folio = draft.folio or draft.id
     serie_attr = (f' Serie="{escape(draft.series or "PF", quote=True)}"'
@@ -1094,7 +1094,7 @@ def stamp_billing_draft(
             if body.expected_issue_date is None:
                 raise HTTPException(status_code=422, detail="Confirma el día local del tipo de cambio antes de timbrar USD; no se envió al PAC.")
             if fiscal_time.local_time(draft.place_of_issue).date() != body.expected_issue_date:
-                raise HTTPException(status_code=422, detail="Cambió el día local de emisión. Actualiza el tipo de cambio; no se envió al PAC.")
+                raise HTTPException(status_code=422, detail={"error_code": "LOCAL_ISSUE_DATE_CHANGED", "message": "Cambió el día local de emisión. Actualiza el tipo de cambio; no se envió al PAC."})
     except fiscal_time.FiscalTimeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:

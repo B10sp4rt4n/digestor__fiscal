@@ -33,6 +33,12 @@ zona legal se calcula con el municipio corroborado, no copiando sus offsets.
 La aceptación del PAC para esas discrepancias requiere una prueba controlada;
 ninguna prueba de este cambio contacta al PAC.
 
+Una sustitución ya preparada se contrasta con el instante UTC de su acto de
+preparación antes de reservarla. Si la hora del XML no corresponde al CP,
+debe descartarse y prepararse de nuevo; no se reescribe la evidencia ni se
+envía al PAC. Los complementos no enviados o rechazados generan un nuevo XML
+preliminar con la zona correcta; los resultados inciertos conservan su XML.
+
 Para fechas antiguas anteriores a 2023 o instantes locales inexistentes o
 repetidos durante el cambio de horario, se exige revisión antes de registrar
 un pago nuevo. Las declaraciones e historiales existentes conservan sus

@@ -358,3 +358,29 @@ def test_replacement_uses_issuer_zone_without_rewriting_original(db, monkeypatch
     assert replacement.get('LugarExpedicion') == '32690'
     assert replacement.get('Fecha') == '2026-12-04T18:49:13'
     assert invoice.stamped_xml_base64 == original
+
+
+def test_old_replacement_with_wrong_zone_is_not_sent(db, monkeypatch):
+    from app.services import fiscal_time
+    invoice = seed_valid(db)
+    root = ET.fromstring(base64.b64decode(invoice.stamped_xml_base64))
+    root.set('LugarExpedicion', '32690')
+    invoice.stamped_xml_base64 = base64.b64encode(ET.tostring(root)).decode()
+    invoice.place_of_issue = '32690'; db.commit()
+    original = invoice.stamped_xml_base64
+    payload = request(db)
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 5, 1, 49, 13, tzinfo=timezone.utc).astimezone(tz)
+    with monkeypatch.context() as legacy:
+        legacy.setattr(svc, 'datetime', Clock)
+        legacy.setattr(fiscal_time, 'local_time', lambda cp, instant=None: Clock.now(timezone.utc).astimezone(fiscal_time._zone('America/Mexico_City')))
+        action(db, 'create', payload)
+    provider = Mock(); monkeypatch.setattr(api.pac, 'timbra_cfdi', provider)
+    with pytest.raises(HTTPException) as error:
+        action(db, 'stamp')
+    assert error.value.status_code == 422 and 'hora fiscal' in error.value.detail
+    provider.assert_not_called()
+    assert action(db, 'read')['history'][0]['status'] == 'prepared'
+    assert invoice.stamped_xml_base64 == original

@@ -50,6 +50,13 @@ class FiscalTimeTests(unittest.TestCase):
         self.assertEqual(fiscal_time.local_wall_time_to_utc('32690', datetime(2026, 11, 1, 3, 30)),
                          datetime(2026, 11, 1, 10, 30, tzinfo=timezone.utc))
 
+    def test_prepared_evidence_can_disambiguate_fall_back_but_rejects_wrong_zone(self):
+        wall = datetime(2026, 11, 1, 1, 30)
+        self.assertTrue(fiscal_time.prepared_wall_time_matches('32690', wall, datetime(2026, 11, 1, 7, 30, 10, tzinfo=timezone.utc)))
+        self.assertTrue(fiscal_time.prepared_wall_time_matches('32690', wall, datetime(2026, 11, 1, 8, 30, 10, tzinfo=timezone.utc)))
+        self.assertFalse(fiscal_time.prepared_wall_time_matches('32690', wall, datetime(2026, 11, 1, 9, 30, 10, tzinfo=timezone.utc)))
+        self.assertFalse(fiscal_time.prepared_wall_time_matches('32690', datetime(2026, 3, 8, 2, 30), datetime(2026, 3, 8, 9, 30, tzinfo=timezone.utc)))
+
     def test_catalog_ranges_do_not_overlap(self):
         data, _ = fiscal_time._catalog()
         previous = -1

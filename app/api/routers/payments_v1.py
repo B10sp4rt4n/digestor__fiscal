@@ -147,7 +147,7 @@ def prepare_receipt(draft_id: str,payment_id: str,ctx: SecurityContext=Depends(w
     service.verify_payments(rows,snap)
     payment,receipt = get_payment(db,draft,payment_id,lock=True)
     # Preview never changes an issued or pending request and never calls PAC.
-    xml = receipt.request_xml or service.build_xml(payment)
+    xml = service.build_xml(payment) if receipt.status in {'not_sent', 'rejected'} else (receipt.request_xml or service.build_xml(payment))
     validation = validate_rep(xml)
     if not validation['valid']: raise HTTPException(status_code=422,detail={'message':'XML preliminar no válido para el perfil REP','validation':validation})
     return {'preliminary':True,'validation':validation,'xml_base64':base64.b64encode(xml.encode()).decode(), 'request_xml_sha256':digest(xml),

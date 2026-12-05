@@ -73,3 +73,17 @@ def local_wall_time_to_utc(postal_code, wall):
     if len(candidates) != 1:
         raise FiscalTimeError('La hora fiscal es ambigua o inexistente por el cambio de horario; requiere revisión')
     return candidates.pop()
+
+
+def prepared_wall_time_matches(postal_code, wall, recorded_at, *, tolerance_seconds=120):
+    """Contrasta el XML con el instante de su acto de preparación verificable."""
+    if wall.tzinfo is not None or recorded_at.tzinfo is None or recorded_at.utcoffset() is None:
+        raise FiscalTimeError('La evidencia de la hora de preparación es inválida')
+    zone = _zone(zone_name(postal_code))
+    recorded_at = recorded_at.astimezone(timezone.utc)
+    for fold in (0, 1):
+        candidate = wall.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
+        if (candidate.astimezone(zone).replace(tzinfo=None) == wall
+                and abs((recorded_at - candidate).total_seconds()) <= tolerance_seconds):
+            return True
+    return False

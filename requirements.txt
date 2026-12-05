@@ -21,3 +21,4 @@ fpdf2>=2.7
 pytest==9.0.2
 
 lxml==6.0.2
+tzdata==2026.6

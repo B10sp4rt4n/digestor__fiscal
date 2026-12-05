@@ -3,7 +3,7 @@ import json
 import re
 import uuid
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from html import escape
 from typing import Any
@@ -32,6 +32,7 @@ from app.schemas.commercial import (
 )
 from app.services import timbracfdi_client
 from app.services import fiscal_acts
+from app.services import fiscal_time
 from app.services import sat_catalog
 from app.services import invoice_recovery
 from app.services import invoice_numbering
@@ -146,6 +147,12 @@ def _missing_fields(draft: BillingDraft) -> list[str]:
 
 def _serialize_draft(draft: BillingDraft) -> BillingDraftResponse:
     missing_fields = _missing_fields(draft)
+    try:
+        issue_zone = fiscal_time.zone_name(draft.place_of_issue)
+    except fiscal_time.FiscalTimeError:
+        issue_zone = None
+    if draft.place_of_issue and issue_zone is None:
+        missing_fields = list(dict.fromkeys(missing_fields + ['place_of_issue_timezone']))
     return BillingDraftResponse(
         id=draft.id,
         company_id=draft.company_id,
@@ -160,6 +167,7 @@ def _serialize_draft(draft: BillingDraft) -> BillingDraftResponse:
         emitter_name=draft.emitter_name,
         emitter_regimen=draft.emitter_regimen,
         place_of_issue=draft.place_of_issue,
+        place_of_issue_timezone=issue_zone,
         currency=draft.currency,
         exchange_rate=getattr(draft, 'exchange_rate', None),
         payment_method=draft.payment_method,
@@ -413,7 +421,10 @@ def _build_prefactura_pdf_html(draft: BillingDraft, is_stamped: bool = False) ->
         preview_customer_use_cfdi = "S01"
 
     folio_display = invoice_numbering.display_folio(draft)
-    fecha_display = datetime.now(timezone.utc).strftime("%d/%m/%Y")
+    try:
+        fecha_display = fiscal_time.local_time(draft.place_of_issue).strftime("%d/%m/%Y")
+    except fiscal_time.FiscalTimeError:
+        fecha_display = "Zona de expedición por determinar"
 
     rows = "".join(
         f"""
@@ -575,7 +586,10 @@ def _build_cfdi_xml(draft: BillingDraft) -> str:
             },
         )
 
-    issue_time = datetime.now(timezone.utc) - timedelta(hours=settings.TIMBRACFDI_EMIT_OFFSET_HOURS)
+    try:
+        issue_time = fiscal_time.local_time(draft.place_of_issue)
+    except fiscal_time.FiscalTimeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     fecha = issue_time.strftime("%Y-%m-%dT%H:%M:%S")
     folio = draft.folio or draft.id
     serie_attr = (f' Serie="{escape(draft.series or "PF", quote=True)}"'
@@ -1067,6 +1081,10 @@ def stamp_billing_draft(
     if _missing_fields(draft):
         raise HTTPException(status_code=422, detail="La prefactura tiene datos pendientes y no puede timbrarse.")
     try:
+        fiscal_time.zone_name(draft.place_of_issue)
+    except fiscal_time.FiscalTimeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
         classification = sat_catalog.validate_pairs([{"itemNumber": index + 1, "satProductCode": item.sat_product_code, "unitCode": item.unit_code} for index, item in enumerate(draft.items)])
     except sat_catalog.CatalogUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None
@@ -1116,7 +1134,8 @@ def stamp_billing_draft(
         draft.stamp_status = "not_sent"
         fiscal_acts.append(db, draft, ctx, "local_validation_failed", before)
         db.commit()
-        raise HTTPException(status_code=422, detail="No se pudo generar el XML para timbrado.") from exc
+        detail = exc.detail if isinstance(exc, HTTPException) else "No se pudo generar el XML para timbrado."
+        raise HTTPException(status_code=422, detail=detail) from exc
     support_id = body.id_comprobante or f"draft-{draft.id}"
     evidence = {"request_xml_sha256": fiscal_acts.digest(xml), "catalog_source_sha256": classification['catalog']['sourceSha256'],
                 "request_business_sha256": business_hash, "draft_sha256": fiscal_acts.draft_digest(draft)}

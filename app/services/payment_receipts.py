@@ -17,6 +17,7 @@ from app.services.rep_validation import validate as validate_rep
 from app.services.timbracfdi_client import extract_stamp_uuid
 from app.services.payment_currency import usd_application, payment_tax
 from app.services.fiscal_rules import decimal_value
+from app.services import fiscal_time
 
 CFDI = 'http://www.sat.gob.mx/cfd/4'
 PAGOS = 'http://www.sat.gob.mx/Pagos20'
@@ -28,6 +29,34 @@ RULE = 'digestor.rep20-national-mxn-iva16/2'
 
 def fail(message, status=422):
     raise HTTPException(status_code=status, detail=message)
+
+
+def _fiscal_invoice_instant(root):
+    wall = datetime.fromisoformat(root.attrib['Fecha'])
+    # El catálogo actual refleja la ley de 2022; no extrapolarlo a facturas
+    # históricas cuando los límites de zona podían ser distintos.
+    if wall.year < 2023:
+        raise fiscal_time.FiscalTimeError('La fecha fiscal histórica requiere revisión de su zona antes de registrar el pago')
+    return fiscal_time.local_wall_time_to_utc(root.attrib['LugarExpedicion'], wall)
+
+
+def _snapshot_matches(previous, current):
+    if previous == current:
+        return True
+    # Hasta esta versión la hora de TODAS las facturas se interpretaba en
+    # Ciudad de México. Reconocer esa representación en actos ya firmados,
+    # sin volver a escribir sus declaraciones ni sus hashes.
+    if not isinstance(previous, dict) or set(previous) != set(current):
+        return False
+    if {k: v for k, v in previous.items() if k != 'issued_at'} != {k: v for k, v in current.items() if k != 'issued_at'}:
+        return False
+    try:
+        actual = datetime.fromisoformat(current['issued_at'])
+        wall = fiscal_time.local_time(current['place'], actual).replace(tzinfo=LOCAL)
+        legacy = wall.astimezone(timezone.utc).isoformat()
+        return previous['issued_at'] == legacy
+    except (ValueError, KeyError, TypeError, fiscal_time.FiscalTimeError):
+        return False
 
 
 def invoice_snapshot(draft):
@@ -77,7 +106,12 @@ def invoice_snapshot(draft):
         invoice_uuid = extract_stamp_uuid(xml)
         if not invoice_uuid: raise ValueError()
         emitted = datetime.fromisoformat(root.attrib['Fecha'])
-        if emitted.tzinfo is None: emitted = emitted.replace(tzinfo=LOCAL)
+        try:
+            emitted = _fiscal_invoice_instant(root)
+        except fiscal_time.FiscalTimeError:
+            # Lectura de historiales previos sin modificar evidencias. El
+            # registro de un pago nuevo vuelve a exigir una zona inequívoca.
+            if emitted.tzinfo is None: emitted = emitted.replace(tzinfo=LOCAL)
         return {**({'currency': 'USD', 'invoice_exchange_rate': root.get('TipoCambio')} if currency == 'USD' else {}),
                 'xml_sha256': digest(xml), 'uuid': invoice_uuid, 'total': str(total), 'base': str(subtotal), 'tax': str(tax),
                 'issued_at': emitted.astimezone(timezone.utc).isoformat(), 'place': root.attrib['LugarExpedicion'],
@@ -111,7 +145,7 @@ def verify_payments(rows, snapshot):
                 or data['amount'] != f'{row.amount:.2f}' or data['reference'] != row.reference
                 or data['payment_form'] != row.payment_form
                 or datetime.fromisoformat(data['paid_at_utc']).replace(tzinfo=None) != row.paid_at
-                or data['invoice_snapshot'] != snapshot or data['sequence'] != sequence
+                or not _snapshot_matches(data['invoice_snapshot'], snapshot) or data['sequence'] != sequence
                 or data['payment_id'] != row.id or data['tenant_id'] != row.company_id
                 or data['draft_id'] != row.draft_id or data['idempotency_key'] != row.idempotency_key
                 or data['balance_before'] != f'{row.balance_before:.2f}' or data['balance_after'] != f'{row.balance_after:.2f}'
@@ -211,7 +245,12 @@ def register(db, draft, body, ctx):
     if duplicate is not None: fail('La referencia o clave ya corresponde a otro pago de esta empresa', 409)
     now = datetime.now(timezone.utc)
     if body.paid_at > now: fail('No se permiten pagos a futuro')
-    if body.paid_at < datetime.fromisoformat(snap['issued_at']): fail('El pago antecede a la factura; anticipos fuera de alcance')
+    try:
+        source_root = ET.fromstring(base64.b64decode(draft.stamped_xml_base64, validate=True))
+        issued_at = _fiscal_invoice_instant(source_root)
+    except (fiscal_time.FiscalTimeError, ValueError, KeyError, ET.ParseError) as exc:
+        fail('No se pudo determinar la hora de expedición de la factura: '+str(exc))
+    if body.paid_at < issued_at: fail('El pago antecede a la factura; anticipos fuera de alcance')
     if rows and body.paid_at.astimezone(timezone.utc).replace(tzinfo=None) < rows[-1].paid_at: fail('Registra los pagos en orden cronológico')
     if len(rows) >= 999: fail('Número de parcialidades fuera del perfil soportado')
     applied = Decimal(normalized['amount'])
@@ -242,13 +281,18 @@ def build_xml(payment, *, now=None):
     data = json.loads(payment.declaration); snap = data['invoice_snapshot']
     if digest(payment.declaration) != payment.declaration_hash: fail('Declaración de pago alterada',409)
     now = now or datetime.now(timezone.utc)
+    try:
+        issued_at = fiscal_time.local_time(snap['place'], now)
+        paid_at = fiscal_time.local_time(snap['place'], payment.paid_at.replace(tzinfo=timezone.utc))
+    except fiscal_time.FiscalTimeError as exc:
+        fail(str(exc))
     tax_text = f'{payment.tax_amount:.2f}' if data.get('allocation_version') == ALLOCATION_VERSION else f'{payment.tax_amount:.6f}'
     received = Decimal(data.get('received_amount', str(payment.amount)))
     equivalence = data.get('equivalence_dr', '1')
     base_p = payment_tax(payment.tax_base, equivalence)
     tax_p = payment_tax(payment.tax_amount, equivalence)
     root = ET.Element('{'+CFDI+'}Comprobante', {'Version':'4.0','Serie':'RP','Folio':payment.id,
-        'Fecha':now.astimezone(LOCAL).strftime('%Y-%m-%dT%H:%M:%S'), 'SubTotal':'0','Moneda':'XXX','Total':'0',
+        'Fecha':issued_at.strftime('%Y-%m-%dT%H:%M:%S'), 'SubTotal':'0','Moneda':'XXX','Total':'0',
         'TipoDeComprobante':'P','Exportacion':'01','LugarExpedicion':snap['place'],
         '{http://www.w3.org/2001/XMLSchema-instance}schemaLocation':CFDI+' http://www.sat.gob.mx/sitio_internet/cfd/4/cfdv40.xsd '+PAGOS+' http://www.sat.gob.mx/sitio_internet/cfd/Pagos/Pagos20.xsd'})
     ET.SubElement(root,'{'+CFDI+'}Emisor', {k:snap['emitter'][k] for k in ('Rfc','Nombre','RegimenFiscal')})
@@ -259,7 +303,7 @@ def build_xml(payment, *, now=None):
     pagos = ET.SubElement(ET.SubElement(root,'{'+CFDI+'}Complemento'),'{'+PAGOS+'}Pagos',{'Version':'2.0'})
     ET.SubElement(pagos,'{'+PAGOS+'}Totales',{'MontoTotalPagos':f'{received:.2f}',
         'TotalTrasladosBaseIVA16':f'{money(base_p):.2f}','TotalTrasladosImpuestoIVA16':f'{money(tax_p):.2f}'})
-    pago = ET.SubElement(pagos,'{'+PAGOS+'}Pago',{'FechaPago':payment.paid_at.replace(tzinfo=timezone.utc).astimezone(LOCAL).strftime('%Y-%m-%dT%H:%M:%S'),
+    pago = ET.SubElement(pagos,'{'+PAGOS+'}Pago',{'FechaPago':paid_at.strftime('%Y-%m-%dT%H:%M:%S'),
         'FormaDePagoP':payment.payment_form,'MonedaP':'MXN','TipoCambioP':'1','Monto':f'{received:.2f}', 'NumOperacion':payment.reference})
     doc = ET.SubElement(pago,'{'+PAGOS+'}DoctoRelacionado',{'IdDocumento':snap['uuid'],'MonedaDR':snap.get('currency','MXN'),'EquivalenciaDR':equivalence,
         'NumParcialidad':str(payment.sequence),'ImpSaldoAnt':f'{payment.balance_before:.2f}','ImpPagado':f'{payment.amount:.2f}',

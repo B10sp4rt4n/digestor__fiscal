@@ -56,7 +56,7 @@ def test_professional_prefactura_preserves_complete_concept_and_stored_amounts()
 
 def test_generation_date_and_metadata_use_mexico_city_day():
     pdf = render()
-    assert '11/11/2026 a las 18:30 (CDMX)' in text(pdf)
+    assert '11/11/2026 a las 18:30 (hora de expedición)' in text(pdf)
     assert '12/11/2026' not in text(pdf)
     assert PdfReader(BytesIO(pdf)).metadata.creation_date.day == 11
     assert 'No es un CFDI' in text(pdf)

@@ -118,6 +118,8 @@ class Settings(BaseSettings):
     DOCUMENT_QUEUE_WORKERS: int = 1
     CIMA_DELIVERY_ENABLED: bool = False
     CIMA_DELIVERY_POLICY_ENABLED: bool = False
+    # Scoped fiscal deliveries remain independent of optional commercial links.
+    CIMA_DELIVERY_FISCAL_ONLY_ENABLED: bool = False
     CIMA_DELIVERY_POLICY_SHADOW: bool = True
     CIMA_DELIVERY_USERNAME: str = ''
     CIMA_DELIVERY_COMPANY_ID: str = ''

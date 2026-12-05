@@ -5,6 +5,7 @@ No PAC/SAT/network calls. The existing v1 pilot remains independently usable.
 import base64
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from uuid import UUID, uuid5, NAMESPACE_URL
 
@@ -117,10 +118,63 @@ def capture(db, company, draft_id, encoded, reference, *, revision_id=None, capt
     return 'captured'
 
 
+def capture_fiscal(db, company, draft_id, encoded, reference, proof, *, revision_id=None,
+                   captured_environment=None, preview=False):
+    """Export an audited production CFDI without asserting a commercial link.
+
+    Only the recovery materializer may invoke this after checking the complete
+    fiscal audit chain and XML hash. The policy still pins company and issuer.
+    """
+    if not settings.CIMA_DELIVERY_POLICY_ENABLED or not settings.CIMA_DELIVERY_FISCAL_ONLY_ENABLED:
+        return 'delivery_disabled'
+    p = policy(db, company)
+    if (p['target_company_id'] != settings.CIMA_DELIVERY_TARGET_COMPANY_ID
+            or p['emitter_rfc'] != settings.CIMA_DELIVERY_EMITTER_RFC):
+        raise HTTPException(403, 'cima_policy_transport_mismatch')
+    if captured_environment != 'production':
+        return 'nonproduction_document'
+    if (not isinstance(proof, dict) or proof.get('audit_kind') not in ('invoice', 'rep', 'revision')
+            or not isinstance(proof.get('audit_id'), str) or not 1 <= len(proof['audit_id']) <= 128
+            or not re.fullmatch('[a-f0-9]{64}', str(proof.get('audit_sha256', '')))
+            or not isinstance(reference, str) or not reference.startswith(proof['audit_kind'] + ':')
+            or (proof['audit_kind'] == 'invoice' and reference != 'invoice:' + draft_id)):
+        raise HTTPException(409, 'cima_fiscal_evidence_mismatch')
+    from app.services.cima_delivery import xml_identity
+    identity = xml_identity(encoded)
+    if identity['rfc'] != p['emitter_rfc']:
+        raise HTTPException(409, 'cima_emitter_conflict')
+    if ((proof['audit_kind'] == 'invoice' and identity['kind'] != 'I')
+            or (proof['audit_kind'] == 'rep' and identity['kind'] != 'P')):
+        raise HTTPException(409, 'cima_fiscal_kind_mismatch')
+    raw = base64.b64decode(encoded, validate=True)
+    root = etree.fromstring(raw, etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
+    ns = {'c': 'http://www.sat.gob.mx/cfd/4'}
+    receiver = root.find('c:Receptor', ns)
+    if receiver is None or not receiver.get('Rfc'):
+        raise HTTPException(409, 'cima_receiver_missing')
+    replacements = sorted({str(UUID(n.get('UUID'))) for n in root.findall(
+        'c:CfdiRelacionados[@TipoRelacion="04"]/c:CfdiRelacionado', ns)})
+    if identity['uuid'] in replacements:
+        raise HTTPException(409, 'cima_self_replacement')
+    payload = dict(schema='cdc-cfdi/3', source_company_id=company,
+        target_company_id=p['target_company_id'], emitter_rfc=identity['rfc'],
+        document_uuid=identity['uuid'], document_kind=identity['kind'], draft_id=draft_id,
+        xml_sha256=identity['xml_sha256'], xml_base64=encoded,
+        cancellation_confirmed=False, cancellation_checked_at=None,
+        policy_version=p['version'], environment='production', fiscal_proof=proof,
+        revision_id=revision_id, replaces_uuids=replacements,
+        source_reference=reference, receiver_rfc=receiver.get('Rfc').upper())
+    if preview:
+        return payload
+    # Different journal keys permit later commercial enrichment of the same UUID.
+    persist(db, company, 'fiscal:' + reference, payload)
+    return 'captured'
+
+
 def persist(db, company, reference, payload):
     serialized = canonical(payload)
     digest = hashlib.sha256(serialized.encode()).hexdigest()
-    event = str(uuid5(NAMESPACE_URL, 'cdc-cfdi/2:' + company + ':' + digest))
+    event = str(uuid5(NAMESPACE_URL, payload['schema'] + ':' + company + ':' + digest))
     prior = db.execute(text('''SELECT payload_sha256 FROM cima_delivery_journal
         WHERE company_id=:company AND source_reference=:reference'''),
         {'company': company, 'reference': reference}).scalar()
@@ -139,7 +193,7 @@ def persist(db, company, reference, payload):
         raise HTTPException(409,'cima_source_reference_conflict')
 
 
-def capture_cancellation(db, row, *, preview=False):
+def capture_cancellation(db, row, *, preview=False, fiscal_proof=None):
     if not enabled() or row.status != 'cancelled':
         return 'cancellation_not_confirmed'
     reference = 'cancellation:' + row.id
@@ -156,10 +210,34 @@ def capture_cancellation(db, row, *, preview=False):
     payload = json.loads(prior)
     payload.update(cancellation_confirmed=True,
         cancellation_checked_at=timestamp(row.checked_at).isoformat(), source_reference=reference)
+    if payload.get('schema') == 'cdc-cfdi/3':
+        if not fiscal_proof:
+            return 'cancellation_audit_missing'
+        payload['fiscal_proof'] = fiscal_proof
     if preview:
         return payload
-    persist(db, row.company_id, reference, payload)
+    persist(db, row.company_id, ('fiscal:' if payload.get('schema') == 'cdc-cfdi/3' else '') + reference, payload)
     return 'captured'
+
+
+def matches_policy(payload, p):
+    if (payload.get('target_company_id') != p['target_company_id']
+            or payload.get('source_company_id') != p['company_id']
+            or payload.get('emitter_rfc') != p['emitter_rfc']
+            or payload.get('policy_version') != p['version']
+            or payload.get('environment') != 'production'):
+        return False
+    if payload.get('schema') == 'cdc-cfdi/2':
+        return isinstance(payload.get('commercial_origin'), dict) and payload['commercial_origin'].get('cotiza_tenant_id') == p['cotiza_tenant_id']
+    if payload.get('schema') == 'cdc-cfdi/3':
+        proof = payload.get('fiscal_proof')
+        return (settings.CIMA_DELIVERY_FISCAL_ONLY_ENABLED and isinstance(proof, dict)
+            and proof.get('audit_kind') in ('invoice', 'rep', 'revision', 'cancellation')
+            and isinstance(proof.get('audit_id'), str) and 1 <= len(proof['audit_id']) <= 128
+            and re.fullmatch('[a-f0-9]{64}', str(proof.get('audit_sha256', ''))) is not None
+            and isinstance(payload.get('source_reference'), str)
+            and payload['source_reference'].startswith(proof['audit_kind'] + ':'))
+    return False
 
 
 def shadow_preview(db, ctx, p, limit=5, after=0):
@@ -179,9 +257,12 @@ def shadow_preview(db, ctx, p, limit=5, after=0):
         payload=json.loads(row['payload_json'])
         reasons=[]
         if row['acknowledgement_json'] is not None: reasons.append('already_acknowledged')
-        if payload['target_company_id'] != p['target_company_id']: reasons.append('target_company_changed')
-        if payload['policy_version'] != p['version']: reasons.append('policy_version_changed')
-        if payload['commercial_origin']['cotiza_tenant_id'] != p['cotiza_tenant_id']: reasons.append('cotiza_tenant_changed')
+        if payload.get('target_company_id') != p['target_company_id']: reasons.append('target_company_changed')
+        if payload.get('policy_version') != p['version']: reasons.append('policy_version_changed')
+        if (payload.get('schema') == 'cdc-cfdi/2' and
+                (payload.get('commercial_origin') or {}).get('cotiza_tenant_id') != p['cotiza_tenant_id']):
+            reasons.append('cotiza_tenant_changed')
+        if not reasons and not matches_policy(payload, p): reasons.append('policy_mapping_changed')
         candidates.append({'sequence':row['sequence'],'event_id':str(row['event_id']),
             'payload_sha256':row['payload_sha256'],'document_uuid':payload['document_uuid'],
             'document_kind':payload['document_kind'],
@@ -219,9 +300,7 @@ def poll(db, ctx, limit=5, after=0):
     for row in rows:
         payload = json.loads(row['payload_json'])
         # A changed mapping never silently reroutes queued events.
-        if (payload['target_company_id'] != p['target_company_id']
-                or payload['policy_version'] != p['version']
-                or payload['commercial_origin']['cotiza_tenant_id'] != p['cotiza_tenant_id']):
+        if not matches_policy(payload, p):
             continue
         size += len(row['payload_json'].encode())
         if size > 7_000_000:

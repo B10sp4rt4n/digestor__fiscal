@@ -3,12 +3,14 @@ import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import Mock
 from xml.etree import ElementTree as ET
 
 import pytest
 from fastapi import HTTPException
 from app.api.routers import commercial_v1
 from app.services import fiscal_time, payment_receipts
+from app.services import timbracfdi_client
 from app.services.fiscal_acts import digest
 from test_fiscal_rules import draft
 from test_billing_stamp_integration import CTX, db, block_network
@@ -79,3 +81,20 @@ def test_new_payment_receipt_uses_expedition_zone_for_both_dates():
     pago = root.find('c:Complemento/p:Pagos/p:Pago', payment_receipts.NS)
     assert root.get('Fecha') == '2026-12-04T18:49:13'
     assert pago.get('FechaPago') == '2026-12-04T17:49:13'
+
+
+@pytest.mark.parametrize('environment,url', [
+    ('production', 'https://timbracfdi33.mx'),
+    ('sandbox', 'https://timbracfdi33.mx'),
+    ('invalid', 'https://pruebas.timbracfdi33.mx'),
+])
+def test_rfc_probe_cannot_send_synthetic_cfdi_to_production(monkeypatch, environment, url):
+    monkeypatch.setattr(timbracfdi_client.settings, 'TIMBRACFDI_ENV', environment)
+    monkeypatch.setattr(timbracfdi_client.settings, 'TIMBRACFDI_USE_SOAP', False)
+    monkeypatch.setattr(timbracfdi_client.settings, 'TIMBRACFDI_SANDBOX_BASE_URL', url)
+    monkeypatch.setattr(timbracfdi_client.settings, 'TIMBRACFDI_PRODUCTION_BASE_URL', url)
+    provider = Mock(); monkeypatch.setattr(timbracfdi_client, 'timbra_cfdi', provider)
+    monkeypatch.setattr(timbracfdi_client, 'is_configured', lambda: True)
+    result = timbracfdi_client.validate_rfc_via_pac('AAA010101AAA', 'SINTETICO', '01000', '601')
+    assert result['pac_available'] is False
+    provider.assert_not_called()

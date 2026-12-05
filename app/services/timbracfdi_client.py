@@ -428,6 +428,17 @@ def validate_rfc_via_pac(
             "pac_available": bool,
         }
     """
+    # Esta comprobación intenta timbrar un CFDI sintético. El nombre del
+    # entorno no basta: comprobar también el destino exacto antes de enviarlo.
+    from app.core.fiscal_sandbox import ppd_transport_is_sandbox
+    if not ppd_transport_is_sandbox():
+        return {
+            "rfc_valid": None,
+            "active_in_padron": None,
+            "pac_error_code": None,
+            "pac_message": "La verificación con PAC sólo está disponible en el entorno de pruebas; no se envió ningún CFDI.",
+            "pac_available": False,
+        }
     if not is_configured():
         return {
             "rfc_valid": None,

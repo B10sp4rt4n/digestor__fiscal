@@ -5,6 +5,9 @@
 se modifica el XML firmado. Facturas, sustituciones, REP y los XML de prueba
 usan la misma conversión. El desplazamiento global
 `TIMBRACFDI_EMIT_OFFSET_HOURS` deja de intervenir en el XML generado.
+La consulta de RFC que prepara un CFDI sintético sólo puede contactar al PAC
+cuando tanto el entorno como el destino corresponden al sandbox identificado;
+en producción informa que la comprobación no está disponible.
 
 La instantánea `app/data/fiscal_timezones_mx.json` cruza:
 

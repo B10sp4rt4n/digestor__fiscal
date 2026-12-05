@@ -43,7 +43,7 @@ def _zone(name):
 
 
 def zone_name(postal_code):
-    if not isinstance(postal_code, str) or not re.fullmatch(r'\d{5}', postal_code):
+    if not isinstance(postal_code, str) or not re.fullmatch(r'[0-9]{5}', postal_code):
         raise FiscalTimeError('Captura un código postal de expedición válido de cinco dígitos')
     data, starts = _catalog()
     number = int(postal_code)

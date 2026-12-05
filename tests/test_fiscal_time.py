@@ -3,6 +3,7 @@ import unittest
 from datetime import datetime, timezone
 
 from app.services import fiscal_time
+from scripts.build_fiscal_timezones import build
 
 
 class FiscalTimeTests(unittest.TestCase):
@@ -35,7 +36,7 @@ class FiscalTimeTests(unittest.TestCase):
         self.assertEqual(fiscal_time.local_time('11000', instant).strftime('%F %T'), '2026-12-31 20:30:00')
 
     def test_unknown_ambiguous_and_naive_inputs_fail_closed(self):
-        for cp in ('', '1100', '00000', '31001', None, '11 00'):
+        for cp in ('', '1100', '00000', '31001', None, '11 00', '１１０００'):
             with self.subTest(cp=cp), self.assertRaises(fiscal_time.FiscalTimeError):
                 fiscal_time.zone_name(cp)
         with self.assertRaises(fiscal_time.FiscalTimeError):
@@ -57,6 +58,24 @@ class FiscalTimeTests(unittest.TestCase):
             self.assertTrue(0 <= zone < len(data['zones']))
             datetime.fromisoformat(valid_from)
             previous = end
+
+    def test_rebuilder_uses_law_for_chihuahua_and_omits_unknown_places(self):
+        def row(cp, state, municipality, label):
+            return (f"INSERT INTO cfdi_40_codigos_postales VALUES('{cp}','{state}','{municipality}',"
+                    f"'',0,'2019-01-07','','{label}','','','','-6','','','','-6');")
+        postal = '\n'.join([row('11000', 'CMX', '016', 'Tiempo del Centro'),
+                            row('32880', 'CHH', '052', 'Tiempo del Centro'),
+                            row('32000', 'CHH', '037', 'Tiempo del Centro en Frontera'),
+                            row('31001', 'CHH', '', 'Tiempo del Centro')])
+        muni = "\n".join(["INSERT INTO cfdi_40_municipios VALUES('052','CHH','Ojinaga','2022-01-01','');",
+                           "INSERT INTO cfdi_40_municipios VALUES('037','CHH','Juárez','2022-01-01','');"])
+        headers = 'codigo_postal,asentamiento,tipo,municipio,estado,ciudad,zona,url\n'
+        sep = {name: headers for name in ('coahuila', 'nuevo-leon', 'tamaulipas', 'nayarit', 'chihuahua')}
+        sep['chihuahua'] += '32880,Centro,Colonia,Ojinaga,Chihuahua,,,\n32000,Centro,Colonia,Juárez,Chihuahua,,,\n'
+        result, accepted, excluded = build(postal, muni, sep)
+        self.assertEqual((accepted, excluded), (3, 1))
+        self.assertEqual([(r[0], result['zones'][r[2]]) for r in result['ranges']],
+                         [(11000, 'America/Mexico_City'), (32000, 'America/Ciudad_Juarez'), (32880, 'America/Ojinaga')])
 
 
 if __name__ == '__main__':

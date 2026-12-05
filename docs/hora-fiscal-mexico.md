@@ -46,3 +46,9 @@ Las actualizaciones de la ley, de `tzdata` o de los catálogos SAT/SEPOMEX
 requieren regenerar la instantánea, cotejar cambios y pruebas por zona y por
 transición, y revisar los CP omitidos. No se debe sustituir una zona dudosa
 por un offset genérico ni usar la zona del navegador o del servidor.
+
+El generador sin red `scripts/build_fiscal_timezones.py` verifica los hashes Git
+de los archivos de entrada fijados y genera una salida determinista. Ejecutar
+`python scripts/build_fiscal_timezones.py --sat-dir DIR_SAT --sep-dir DIR_SEP --output SALIDA`
+y comparar la salida con la instantánea; para actualizar fuentes, revisar
+primero y cambiar expresamente los identificadores y las reglas aplicables.

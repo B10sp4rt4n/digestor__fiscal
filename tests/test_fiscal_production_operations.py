@@ -34,6 +34,7 @@ CANCELLED={**VIGENTE,'Estado':'Cancelado','EstatusCancelacion':'Cancelado con ac
 
 @pytest.fixture(autouse=True)
 def production(monkeypatch):
+    monkeypatch.setattr(settings, 'FISCAL_EMITTER_AUTHORIZATIONS', {CTX.tenant_id: ['EKU9003173C9']})
     monkeypatch.setattr('requests.sessions.Session.request',Mock(side_effect=AssertionError('External network forbidden')))
     for key,value in {'TIMBRACFDI_ENV':'production','TIMBRACFDI_USE_SOAP':True,
         'TIMBRACFDI_SOAP_URL':'https://timbracfdi33.mx:1443/Timbrado.asmx','TIMBRACFDI_TOKEN':'synthetic',

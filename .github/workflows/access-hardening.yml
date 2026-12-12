@@ -1,0 +1,27 @@
+name: Access boundaries and dependency audit
+on:
+  pull_request:
+    paths: [app/**, tests/**, requirements*.txt, .github/workflows/access-hardening.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  access:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: "sqlite:///:memory:"
+      DB_SSL_REQUIRE: "false"
+      AUTH_CONNECTOR: jwt
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install runtime, fixtures and auditor
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -r requirements.txt -r requirements.fiscal-test.txt pip-audit
+      - name: Check authorization and compatible fiscal operations
+        run: .venv/bin/python -m pytest -q tests/test_access_hardening.py tests/test_emitter_stamp_scope.py tests/test_billing_stamp_integration.py tests/test_cima_delivery_auth.py
+      - name: Audit installed dependencies
+        run: .venv/bin/pip-audit

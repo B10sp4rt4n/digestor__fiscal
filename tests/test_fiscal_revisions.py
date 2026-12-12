@@ -243,7 +243,9 @@ def test_http_guards_before_provider(db, monkeypatch):
     app.dependency_overrides[get_db]=override; client=TestClient(app)
     provider=Mock();monkeypatch.setattr(api.pac,'timbra_cfdi',provider)
     path='/v1/billing/drafts/credit-invoice/correction'
-    def headers(role='operator',tenant=CTX.tenant_id): return {'Authorization':'Bearer '+create_access_token({'sub':'synthetic','tenant':tenant,'role':role})}
+    def headers(role='operator',tenant=CTX.tenant_id):
+        from auth_fixtures import auth_headers
+        return auth_headers(db, role, tenant)
     payload=request(db).model_dump(mode='json')
     assert client.post(path,json=payload).status_code == 401
     assert client.post(path,json=payload,headers=headers('viewer')).status_code == 403

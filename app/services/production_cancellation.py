@@ -226,6 +226,8 @@ def read(db, draft_id, ctx):
 
 def submit(db, draft_id, ctx, expected_uuid):
     draft, root, xml, folio = source(db, draft_id, ctx)
+    from app.core.emitter_scope import authorize_emitter
+    authorize_emitter(ctx, draft.emitter_rfc, draft.company_id)
     if expected_uuid.lower() != folio: fail('Confirma el UUID exacto', 422)
     existing = row(db, draft.company_id, folio)
     if existing:

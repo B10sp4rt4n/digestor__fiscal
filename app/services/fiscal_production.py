@@ -8,6 +8,9 @@ from app.services import production_cancellation as live
 
 
 def scope(kind, draft, ctx, *, mutate=False):
+    if mutate:
+        from app.core.emitter_scope import authorize_emitter
+        authorize_emitter(ctx, draft.emitter_rfc, draft.company_id)
     if not fiscal_operation_is_production(kind): return
     if draft.emitter_rfc != settings.FISCAL_OPERATIONS_PRODUCTION_EMITTER_RFC:
         raise HTTPException(status_code=403, detail='Emisor fuera del alcance fiscal productivo')

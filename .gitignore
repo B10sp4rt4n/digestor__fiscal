@@ -5,6 +5,7 @@ __pycache__/
 uploads/
 backups/
 .env
+PASS.txt
 
 # Credenciales fiscales (CSD/FIEL) — nunca deben trackearse en git
 *.cer

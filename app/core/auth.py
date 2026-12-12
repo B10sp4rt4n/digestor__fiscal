@@ -3,9 +3,11 @@ from typing import Callable
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import ExpiredSignatureError, JWTError
+from jwt.exceptions import ExpiredSignatureError, InvalidTokenError as JWTError
 
 from app.core.config import settings
+from app.db.session import get_db
+from sqlalchemy.orm import Session
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -37,17 +39,32 @@ def _context_from_jwt(token: str) -> SecurityContext:
 
     username = payload.get("sub")
     tenant = payload.get("tenant")
+    if not isinstance(username, str) or not isinstance(tenant, str) or not isinstance(payload.get("role", "viewer"), str):
+        raise HTTPException(status_code=401, detail="Token malformado.")
     role = _normalize_role(payload.get("role") or "viewer")
 
     if not username or not tenant:
         raise HTTPException(status_code=401, detail="Token malformado.")
 
+    # Revocation is effective immediately, including for previously issued JWTs.
+    # Role changes may reduce an old token's permissions, never expand them.
     return SecurityContext(tenant_id=tenant, user_id=username, role=role)
+
+
+def _active_user_context(ctx, db):
+    from app.models.user import User
+    user = db.query(User).filter(User.username == ctx.user_id).first()
+    if not user or not user.is_active or user.tenant_id != ctx.tenant_id:
+        raise HTTPException(status_code=401, detail="La sesión ya no está autorizada.")
+    roles = ["viewer", "operator", "admin", "superadmin"]
+    ctx.role = roles[min(roles.index(ctx.role), roles.index(_normalize_role(user.role)))]
+    return ctx
 
 
 def get_security_context(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
 ) -> SecurityContext:
     connector = settings.AUTH_CONNECTOR.strip().lower()
 
@@ -60,7 +77,7 @@ def get_security_context(
 
     if connector == "jwt":
         if credentials and credentials.scheme.lower() == "bearer":
-            ctx = _context_from_jwt(credentials.credentials)
+            ctx = _active_user_context(_context_from_jwt(credentials.credentials), db)
             if settings.CIMA_DELIVERY_USERNAME and ctx.user_id == settings.CIMA_DELIVERY_USERNAME and not request.url.path.startswith('/v1/cima/deliveries/'):
                 raise HTTPException(status_code=403,detail='CIMA delivery principal is restricted to its integration endpoints')
             return ctx

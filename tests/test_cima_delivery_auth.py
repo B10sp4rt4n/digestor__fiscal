@@ -16,6 +16,7 @@ def test_delivery_service_principal_cannot_read_generic_fiscal_endpoints(monkeyp
     monkeypatch.setattr(settings,'CIMA_DELIVERY_USERNAME','cima-reader')
     ctx=auth.SecurityContext('company-a','cima-reader','viewer')
     monkeypatch.setattr(auth,'_context_from_jwt',lambda _:ctx)
+    monkeypatch.setattr(auth,'_active_user_context',lambda current, db: current)
     credentials=HTTPAuthorizationCredentials(scheme='Bearer',credentials='synthetic')
     denied=Request({'type':'http','path':'/v1/billing/drafts','headers':[]})
     with pytest.raises(HTTPException) as error:auth.get_security_context(denied,credentials)

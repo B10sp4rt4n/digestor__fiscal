@@ -21,7 +21,7 @@ class BillingProviderStatusResponse(BaseModel):
 
 
 class TimbradoRequest(BaseModel):
-    xml_base64: str = Field(description="XML CFDI codificado en Base64")
+    xml_base64: str = Field(max_length=7 * 1024 * 1024, description="XML CFDI codificado en Base64")
     id_comprobante: str | None = Field(default=None, description="Id interno opcional para soporte")
 
     model_config = {
@@ -47,8 +47,8 @@ class TimbradoDemoRequest(BaseModel):
 
 class RegistraEmisorRequest(BaseModel):
     rfc_emisor: str
-    base64_cer: str
-    base64_key: str
+    base64_cer: str = Field(max_length=2 * 1024 * 1024)
+    base64_key: str = Field(max_length=2 * 1024 * 1024)
     contrasena: str
 
     model_config = {

@@ -1,8 +1,8 @@
 from datetime import datetime, timedelta
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, field_validator
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.auth import SecurityContext, role_guard
@@ -15,6 +15,7 @@ from app.services.user_service import (
     get_user_by_username,
 )
 from app.services.jwt_service import create_access_token
+from app.core.login_limits import login_limiter
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -22,8 +23,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 # ---------- schemas ----------
 
 class LoginRequest(BaseModel):
-    username: str
-    password: str
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=1024)
 
     model_config = {
         "json_schema_extra": {
@@ -52,7 +53,7 @@ class RegisterRequest(BaseModel):
     @field_validator("password")
     @classmethod
     def password_strength(cls, v: str) -> str:
-        if len(v) < 8:
+        if len(v) < 8 or len(v.encode()) > 72:
             raise ValueError("La contraseña debe tener al menos 8 caracteres.")
         return v
 
@@ -105,9 +106,12 @@ class UserOut(BaseModel):
 # ---------- endpoints ----------
 
 @router.post("/login", response_model=TokenResponse)
-def login(body: LoginRequest, db: Session = Depends(get_db)):
+def login(body: LoginRequest, db: Session = Depends(get_db), request: Request = None):
+    address = request.client.host if request and request.client else "local"
+    login_limiter.check(body.username, address)
     user = authenticate_user(db, body.username, body.password)
     if not user:
+        login_limiter.failed(body.username, address)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Usuario o contraseña incorrectos.",
@@ -116,6 +120,7 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Usuario desactivado.")
 
+    login_limiter.succeeded(body.username, address)
     expire_minutes = settings.JWT_EXPIRE_MINUTES
     token = create_access_token(
         data={"sub": user.username, "tenant": user.tenant_id, "role": user.role},
@@ -139,6 +144,8 @@ def register(
     # admin solo puede crear usuarios en su propio tenant
     if ctx.role != "superadmin" and body.tenant_id != ctx.tenant_id:
         raise HTTPException(status_code=403, detail="No puedes crear usuarios en otro tenant.")
+    if ctx.role != "superadmin" and body.role == "superadmin":
+        raise HTTPException(status_code=403, detail="Solo un superadmin puede asignar ese rol.")
 
     if get_user_by_username(db, body.username):
         raise HTTPException(status_code=409, detail="El nombre de usuario ya existe.")
@@ -184,11 +191,11 @@ def sandbox_signup(body: SandboxSignupRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail="El nombre de usuario ya existe.")
 
     password = body.password or f"{secrets.token_urlsafe(10)}A1"
-    if len(password) < 8:
+    if len(password) < 8 or len(password.encode()) > 72:
         raise HTTPException(status_code=422, detail="password debe tener al menos 8 caracteres.")
 
     role = settings.DEVELOPER_SANDBOX_DEFAULT_ROLE
-    if role not in {"viewer", "operator", "admin", "superadmin"}:
+    if role not in {"viewer", "operator"}:
         role = "operator"
 
     user = create_user(

@@ -140,7 +140,8 @@ def test_http_auth_and_scope_before_provider(db, monkeypatch):
     provider = Mock(); monkeypatch.setattr(api.pac, 'cancel_cfdi', provider)
     path = '/v1/billing/drafts/credit-invoice/cancellation'
     def headers(role='operator', tenant=CTX.tenant_id):
-        return {'Authorization':'Bearer '+create_access_token({'sub':'synthetic','tenant':tenant,'role':role})}
+        from auth_fixtures import auth_headers
+        return auth_headers(db, role, tenant)
     payload = cancel_body().model_dump(mode='json')
     assert client.post(path, json=payload).status_code == 401
     assert client.post(path, json=payload, headers=headers('viewer')).status_code == 403

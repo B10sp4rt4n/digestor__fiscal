@@ -2,7 +2,9 @@ import base64
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 
-from app.core.auth import SecurityContext, role_guard
+from app.core.auth import SecurityContext, role_guard, enforce_tenant_scope
+from app.core.emitter_scope import authorize_emitter, emitter_from_xml
+from app.core.upload_limits import read_upload
 from app.core.config import settings
 from app.schemas.billing import (
     BillingProviderProxyResponse,
@@ -70,8 +72,10 @@ def get_billing_provider_status(
 )
 def timbra_cfdi(
     body: TimbradoRequest,
-    ctx: SecurityContext = Depends(role_guard("operator", "admin", "superadmin")),
+    ctx: SecurityContext = Depends(role_guard("superadmin")),
+    company_id: str | None = Query(default=None),
 ):
+    authorize_emitter(ctx, emitter_from_xml(body.xml_base64), enforce_tenant_scope(ctx, company_id))
     try:
         result = timbracfdi_client.timbra_cfdi(body.xml_base64, body.id_comprobante)
     except TimbraCFDIConfigurationError as exc:
@@ -121,8 +125,10 @@ async def registra_emisor_files(
     contrasena: str = Form(..., description="Contraseña de la llave privada (`.key`)."),
     cer_file: UploadFile = File(..., description="Archivo `.cer` del emisor."),
     key_file: UploadFile = File(..., description="Archivo `.key` del emisor."),
-    ctx: SecurityContext = Depends(role_guard("operator", "admin", "superadmin")),
+    ctx: SecurityContext = Depends(role_guard("admin", "superadmin")),
+    company_id: str | None = Query(default=None),
 ):
+    authorize_emitter(ctx, rfc_emisor, enforce_tenant_scope(ctx, company_id))
     cer_name = (cer_file.filename or "").lower()
     key_name = (key_file.filename or "").lower()
     if not cer_name.endswith(".cer"):
@@ -130,8 +136,8 @@ async def registra_emisor_files(
     if not key_name.endswith(".key"):
         raise HTTPException(status_code=400, detail="`key_file` debe ser un archivo .key")
 
-    cer_bytes = await cer_file.read()
-    key_bytes = await key_file.read()
+    cer_bytes = await read_upload(cer_file, settings.UPLOAD_MAX_CSD_BYTES)
+    key_bytes = await read_upload(key_file, settings.UPLOAD_MAX_CSD_BYTES)
     if not cer_bytes or not key_bytes:
         raise HTTPException(status_code=400, detail="Los archivos `.cer` y `.key` no pueden venir vacíos.")
 
@@ -162,8 +168,16 @@ async def registra_emisor_files(
 )
 def registra_emisor(
     body: RegistraEmisorRequest,
-    ctx: SecurityContext = Depends(role_guard("operator", "admin", "superadmin")),
+    ctx: SecurityContext = Depends(role_guard("admin", "superadmin")),
+    company_id: str | None = Query(default=None),
 ):
+    authorize_emitter(ctx, body.rfc_emisor, enforce_tenant_scope(ctx, company_id))
+    try:
+        certificates = [base64.b64decode(value, validate=True) for value in (body.base64_cer, body.base64_key)]
+    except (ValueError, TypeError):
+        raise HTTPException(422, "El certificado y la llave deben ser Base64 válido.") from None
+    if any(len(value) > settings.UPLOAD_MAX_CSD_BYTES for value in certificates):
+        raise HTTPException(413, "El certificado o la llave supera el tamaño permitido.")
     try:
         result = timbracfdi_client.registra_emisor(
             rfc_emisor=body.rfc_emisor,

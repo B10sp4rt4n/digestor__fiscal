@@ -161,6 +161,8 @@ def stamp_receipt(draft_id: str,payment_id: str,ctx: SecurityContext=Depends(wri
         raise HTTPException(status_code=503,detail='Timbrado REP deshabilitado')
     production_preflight(db,draft_id,ctx)
     draft = get_money_draft(db,draft_id,ctx,lock=True)
+    from app.core.emitter_scope import authorize_emitter
+    authorize_emitter(ctx, draft.emitter_rfc, draft.company_id)
     cancellations.assert_receipt_active(db, draft, payment_id)
     snap = service.invoice_snapshot(draft)
     rows = db.query(BillingPayment).filter_by(company_id=draft.company_id,draft_id=draft.id).order_by(BillingPayment.sequence).all()

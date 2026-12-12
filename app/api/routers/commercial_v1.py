@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.auth import SecurityContext, enforce_tenant_scope, role_guard
+from app.core.emitter_scope import authorize_emitter
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.commercial import BillingDraft, BillingDraftItem, ProductCatalog
@@ -1103,6 +1104,7 @@ def stamp_billing_draft(
         raise HTTPException(status_code=503, detail=str(exc)) from None
     if not classification['valid']:
         raise HTTPException(status_code=422, detail="Revisa las claves SAT de las partidas: alguna no existe o no está vigente.")
+    authorize_emitter(ctx, draft.emitter_rfc, cid)
 
     # Reserva atomica y persistente ANTES de llamar al PAC. No se mantiene
     # una transaccion abierta durante el request de red. Ante incertidumbre,

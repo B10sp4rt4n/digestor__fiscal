@@ -4,6 +4,19 @@ from pydantic import Field
 
 
 class Settings(BaseSettings):
+    APP_ENV: str = "development"
+    # Explicit, server-owned tenant -> emitter authorization. Never infer this
+    # permission from a draft supplied by a caller.
+    FISCAL_EMITTER_AUTHORIZATIONS: dict[str, list[str]] = Field(default_factory=dict)
+    UPLOAD_MAX_PDF_BYTES: int = Field(default=10 * 1024 * 1024, ge=1024)
+    UPLOAD_MAX_ZIP_BYTES: int = Field(default=32 * 1024 * 1024, ge=1024)
+    UPLOAD_MAX_ZIP_EXPANDED_BYTES: int = Field(default=128 * 1024 * 1024, ge=1024)
+    UPLOAD_MAX_ZIP_ENTRIES: int = Field(default=100, ge=1, le=1000)
+    UPLOAD_MAX_REQUEST_BYTES: int = Field(default=40 * 1024 * 1024, ge=1024)
+    UPLOAD_MAX_CSD_BYTES: int = Field(default=1024 * 1024, ge=1024)
+    AUTH_LOGIN_FAILURE_LIMIT: int = Field(default=10, ge=1)
+    AUTH_LOGIN_IP_FAILURE_LIMIT: int = Field(default=60, ge=1)
+    AUTH_LOGIN_WINDOW_SECONDS: int = Field(default=300, ge=1)
     FISCAL_NUMBERING_ENABLED: bool = False
     # Explicit maintenance deployment: deny writes and suppress startup writers.
     FISCAL_MAINTENANCE_MODE: bool = False
@@ -149,8 +162,8 @@ class Settings(BaseSettings):
     TIMBRACFDI_SOAP_URL: str = "https://timbracfdi33.mx:1443/Timbrado.asmx"
 
     # Developer-led GTM
-    DEVELOPER_PORTAL_ENABLED: bool = True
-    DEVELOPER_SANDBOX_ENABLED: bool = True
+    DEVELOPER_PORTAL_ENABLED: bool = False
+    DEVELOPER_SANDBOX_ENABLED: bool = False
     DEVELOPER_SANDBOX_TENANT_PREFIX: str = "sandbox"
     DEVELOPER_SANDBOX_USERNAME_PREFIX: str = "dev"
     DEVELOPER_SANDBOX_DEFAULT_ROLE: str = "operator"

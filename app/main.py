@@ -9,6 +9,8 @@ from fastapi import FastAPI
 
 from app.core.config import settings
 from app.core.maintenance import FiscalMaintenanceMiddleware, validate_maintenance_auth
+from app.core.production_security import validate_production_security
+from app.core.upload_limits import BodyLimitMiddleware
 from app.db.base import Base
 from app.db.session import engine
 
@@ -63,6 +65,8 @@ def _seed_initial_admin() -> None:
     try:
         total = db.query(User).count()
         if total == 0:
+            if settings.SEED_ADMIN_PASSWORD in ("", "admin1234"):
+                raise RuntimeError("Set a unique SEED_ADMIN_PASSWORD before creating the first administrator")
             create_user(
                 db,
                 username=settings.SEED_ADMIN_USERNAME,
@@ -76,6 +80,7 @@ def _seed_initial_admin() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    validate_production_security()
     if FISCAL_MAINTENANCE:
         # No create_all, seed, background task or worker shutdown side effects.
         yield
@@ -154,6 +159,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(FiscalMaintenanceMiddleware, enabled=FISCAL_MAINTENANCE)
+app.add_middleware(BodyLimitMiddleware)
 
 app.include_router(auth_router.router)
 app.include_router(developer_portal.router)

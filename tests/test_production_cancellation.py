@@ -22,6 +22,7 @@ XML = f'''<c:Comprobante xmlns:c="http://www.sat.gob.mx/cfd/4" xmlns:t="http://w
 
 @pytest.fixture
 def db(monkeypatch):
+    monkeypatch.setattr(svc.settings, 'FISCAL_EMITTER_AUTHORIZATIONS', {CTX.tenant_id: ['AAA010101AAA']})
     engine=create_engine('sqlite:///:memory:',connect_args={'check_same_thread':False},poolclass=StaticPool)
     Base.metadata.create_all(engine,tables=[x.__table__ for x in (ProductCatalog,BillingDraft,BillingDraftItem)])
     svc.install(engine); svc.install(engine); svc.assert_schema(engine)

@@ -18,6 +18,7 @@ def ctx():
 def fake_draft(status="ready_to_stamp", stamp_status="not_sent", stamped_at=None):
     return SimpleNamespace(
         id="d1",
+        emitter_rfc="AAA010101AAA",
         status=status,
         stamp_status=stamp_status,
         stamped_at=stamped_at,

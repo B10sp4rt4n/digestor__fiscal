@@ -289,7 +289,8 @@ def test_http_jwt_roles_tenants_and_payload_guards(db):
     client=TestClient(app)
     path='/v1/billing/drafts/credit-invoice/payments'
     def headers(role='operator',tenant=CTX.tenant_id):
-        return {'Authorization':'Bearer '+create_access_token({'sub':'synthetic','tenant':tenant,'role':role})}
+        from auth_fixtures import auth_headers
+        return auth_headers(db, role, tenant)
     assert client.get(path).status_code==401
     assert client.post(path,headers=headers('viewer'),json=body().model_dump(mode='json')).status_code==403
     assert client.get(path,headers=headers(tenant='foreign')).status_code==404

@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import SecurityContext, enforce_tenant_scope, role_guard
 from app.core.config import settings
+from app.core.upload_limits import read_upload
+from app.core.config import settings
 from app.db.session import get_db
 from app.models.csf import CSF
 from app.schemas.csf import UploadResult
@@ -174,7 +176,7 @@ async def upload_pdf(
 ):
     t0 = time.monotonic()
     cid = enforce_tenant_scope(ctx, _normalize_optional_company_id(company_id))
-    content = await file.read()
+    content = await read_upload(file, settings.UPLOAD_MAX_PDF_BYTES)
 
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Se requiere un archivo PDF.")
@@ -239,7 +241,7 @@ async def upload_zip(
 ):
     t0 = time.monotonic()
     cid = enforce_tenant_scope(ctx, _normalize_optional_company_id(company_id))
-    content = await file.read()
+    content = await read_upload(file, settings.UPLOAD_MAX_ZIP_BYTES)
 
     if not file.filename or not file.filename.lower().endswith(".zip"):
         raise HTTPException(status_code=400, detail="Se requiere un archivo ZIP.")

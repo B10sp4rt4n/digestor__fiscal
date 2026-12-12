@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from typing import Any
 
-from jose import jwt
+import jwt
 
 from app.core.config import settings
 
@@ -14,5 +14,5 @@ def create_access_token(data: dict[str, Any], expires_delta: timedelta | None = 
 
 
 def decode_access_token(token: str) -> dict[str, Any]:
-    """Devuelve el payload del JWT. Lanza JWTError si es inválido o expiró."""
+    """Decode the existing JWT contract using the configured algorithm only."""
     return jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])

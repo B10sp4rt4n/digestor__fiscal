@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, R
 from sqlalchemy.orm import Session
 
 from app.core.auth import SecurityContext, enforce_tenant_scope, role_guard, can_access_tenant
+from app.core.config import settings
+from app.core.upload_limits import read_upload
 from app.db.session import get_db
 from app.models.csf import CSF
 from app.schemas.document_api import UniversalDocumentResponse, UniversalDocumentResult
@@ -52,6 +54,9 @@ async def ingest_document(
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Para document_type=csf se requiere un PDF.")
 
+    # Reject before creating a job or audit entry.
+    content = await read_upload(file, settings.UPLOAD_MAX_PDF_BYTES)
+
     # Crear job en BD
     job_id = job_service.create_job(db, cid, document_type)
     
@@ -72,9 +77,6 @@ async def ingest_document(
         user_agent=request.headers.get("user-agent") if request else None,
         status="success",
     )
-
-    # Leer contenido del archivo
-    content = await file.read()
 
     await document_queue.enqueue(
         DocumentTask(

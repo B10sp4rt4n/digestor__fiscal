@@ -144,6 +144,7 @@ def test_company_scope_never_discovers_another_tenants_audit(db):
 @pytest.fixture
 def issued_setup(billing_db,monkeypatch):
     db=billing_db
+    monkeypatch.setattr(api.settings, 'FISCAL_EMITTER_AUTHORIZATIONS', {CTX.tenant_id: ['EKU9003173C9']})
     User.__table__.create(db.connection())
     for name in ('cima_delivery_policy.sql','cima_delivery_bindings.sql','cima_delivery_recovery.sql'):
         sql=(ROOT/'migrations'/name).read_text()

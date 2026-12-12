@@ -28,6 +28,8 @@ from pypdf import PdfReader
 from requests.exceptions import SSLError as RequestsSSLError
 
 from app.core.config import settings
+from fastapi import HTTPException
+from app.services import sat_qr
 from app.services.pdf_text import extract_pdf_text, annotate_validation, raster_scale, MAX_PIXELS
 
 logger = logging.getLogger(__name__)
@@ -1230,16 +1232,15 @@ def _validate_qr_online(qr_text: Optional[str]) -> Optional[bool]:
     """Intento de verificación HTTP al SAT con caché TTL en memoria."""
     if not qr_text:
         return None
+    if not sat_qr.allowed_url(qr_text):
+        return False
     if qr_text in _qr_cache:
         return _qr_cache[qr_text]
 
     result: Optional[bool] = None
     for _ in range(settings.SAT_RETRIES):
         try:
-            resp = requests.head(qr_text, timeout=settings.SAT_TIMEOUT, allow_redirects=True)
-            if resp.status_code == 405:
-                resp = requests.get(qr_text, timeout=settings.SAT_TIMEOUT, allow_redirects=True)
-            result = resp.status_code < 400
+            result = sat_qr.fetch_status(qr_text)
             break
         except RequestsSSLError as exc:
             if settings.SAT_ALLOW_LEGACY_TLS and "dh key too small" in str(exc).lower():
@@ -1257,16 +1258,7 @@ def _validate_qr_online(qr_text: Optional[str]) -> Optional[bool]:
 def _validate_qr_online_legacy_tls(qr_text: str) -> Optional[bool]:
     """Fallback controlado para endpoints legacy con DH pequeño."""
     try:
-        ctx = ssl.create_default_context()
-        ctx.set_ciphers("DEFAULT:@SECLEVEL=1")
-        http = urllib3.PoolManager(ssl_context=ctx)
-        resp = http.request(
-            "GET",
-            qr_text,
-            timeout=urllib3.Timeout(connect=settings.SAT_TIMEOUT, read=settings.SAT_TIMEOUT),
-            redirect=True,
-        )
-        return resp.status < 400
+        return sat_qr.fetch_status(qr_text, legacy=True)
     except Exception:
         return None
 
@@ -1278,6 +1270,8 @@ def validate_qr_status(qr_text: Optional[str], validate_online: bool = False) ->
 
 
 def process_pdf(content: bytes, company_id: str, validate_online: Optional[bool] = None, use_ai: bool = False, enrich_geolocation: bool = True) -> Dict[str, Any]:
+    if len(content) > settings.UPLOAD_MAX_PDF_BYTES:
+        raise HTTPException(413, "El PDF supera el tamaño permitido.")
     """Procesa un PDF de CSF y devuelve los datos extraídos."""
     extraction = extract_pdf_text(content)
     text = extraction.text
@@ -1333,11 +1327,23 @@ def process_pdf(content: bytes, company_id: str, validate_online: Optional[bool]
 def process_zip(content: bytes, company_id: str, validate_online: Optional[bool] = None, use_ai: bool = False) -> list[Dict[str, Any]]:
     """Procesa un ZIP con múltiples PDFs de CSF."""
     results = []
+    if len(content) > settings.UPLOAD_MAX_ZIP_BYTES:
+        raise HTTPException(413, "El ZIP supera el tamaño permitido.")
     with zipfile.ZipFile(io.BytesIO(content)) as zf:
-        for name in zf.namelist():
+        entries = zf.infolist()
+        if (len(entries) > settings.UPLOAD_MAX_ZIP_ENTRIES
+                or sum(item.file_size for item in entries) > settings.UPLOAD_MAX_ZIP_EXPANDED_BYTES):
+            raise HTTPException(413, "El ZIP contiene demasiados archivos o datos descomprimidos.")
+        for entry in entries:
+            name = entry.filename
             if not name.lower().endswith(".pdf"):
                 continue
-            pdf_bytes = zf.read(name)
+            if entry.file_size > settings.UPLOAD_MAX_PDF_BYTES:
+                raise HTTPException(413, "Un PDF del ZIP supera el tamaño permitido.")
+            with zf.open(entry) as stream:
+                pdf_bytes = stream.read(settings.UPLOAD_MAX_PDF_BYTES + 1)
+            if len(pdf_bytes) > settings.UPLOAD_MAX_PDF_BYTES:
+                raise HTTPException(413, "Un PDF del ZIP supera el tamaño permitido.")
             try:
                 data = process_pdf(pdf_bytes, company_id, validate_online=validate_online, use_ai=use_ai)
                 data["filename"] = name
